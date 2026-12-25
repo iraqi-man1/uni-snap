@@ -1,5 +1,5 @@
 /** Capture shortcuts. */
-export type CaptureAction = "cancel" | "copy" | "save";
+export type CaptureAction = "cancel" | "copy" | "save" | "undo" | "redo" | "delete";
 type KeyInfo = Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "altKey" | "shiftKey" | "metaKey" | "repeat" | "isComposing">;
 
 /**
@@ -11,7 +11,13 @@ export function letterOf(e: Pick<KeyboardEvent, "key" | "code">): string {
 }
 
 export function captureAction(e: KeyInfo): CaptureAction | null {
-  if (e.repeat || e.isComposing || e.altKey || e.metaKey || e.shiftKey) return null;
-  if (e.ctrlKey) return letterOf(e) === "s" ? "save" : null;
-  return e.key === "Escape" ? "cancel" : e.key === "Enter" ? "copy" : null;
+  if (e.isComposing || e.altKey || e.metaKey || e.shiftKey) return null;
+  if (e.ctrlKey) {
+    const letter = letterOf(e);
+    if (letter === "z") return "undo"; // holding the key repeats these two
+    if (letter === "y") return "redo";
+    return letter === "s" && !e.repeat ? "save" : null;
+  }
+  if (e.repeat) return null;
+  return e.key === "Escape" ? "cancel" : e.key === "Enter" ? "copy" : e.key === "Delete" ? "delete" : null;
 }

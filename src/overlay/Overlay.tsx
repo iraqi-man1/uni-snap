@@ -1,5 +1,6 @@
 /**
- * The frozen screen of one monitor: the image, the dimming, the selected area and its toolbar.
+ * The frozen screen of one monitor: the image, its annotations, the dimming, the selected area and
+ * the toolbar.
  * The selection is kept in physical pixels, so what is outlined is exactly what is exported.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -7,13 +8,16 @@ import { usePrefs } from "@blueprint/settings/prefs";
 import { t } from "@blueprint/shared/i18n";
 import { Toaster, TooltipLayer } from "@blueprint/shared/overlays";
 import { toast } from "@blueprint/shared/services";
+import { useEditor } from "../annotate/editor";
+import { flatten } from "../annotate/render";
+import { Stage } from "../annotate/stage";
 import { cssToPixel, rectToCss, sizeToCss, type Point, type Rect, type Size } from "../lib/coords";
 import { defaultFileName } from "../lib/filename";
 import { captureAction, type CaptureAction } from "../lib/keys";
 import { native, type CaptureStart } from "../lib/native";
 import { placeLabel, placeToolbar } from "../lib/placement";
 import { fromDrag, isClick, moveRect, resizeRect, type Handle } from "../lib/selection";
-import { SelectionHandles } from "./SelectionHandles";
+import { SelectionFrame } from "./SelectionFrame";
 import { Toolbar } from "./Toolbar";
 
 interface Drag {
@@ -25,7 +29,13 @@ interface Drag {
 
 const twoFrames = () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
 
+const annotated = () => useEditor.getState().history.present.length > 0;
+
 export function Overlay() {
+  const [stage] = useState(() => new Stage());
+  const layer = useRef<HTMLCanvasElement>(null);
+  /** Another monitor holds annotations. */
+  const locked = useRef(false);
   const canvas = useRef<HTMLCanvasElement>(null);
   const current = useRef(0);
   const drag = useRef<Drag | null>(null);
@@ -33,13 +43,27 @@ export function Overlay() {
   const [sel, setSel] = useState<Rect | null>(null);
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [hover, setHover] = useState<string | null>(null);
+  const tool = useEditor((s) => s.tool);
 
   const reset = useCallback(() => {
     drag.current = null;
+    stage.abort();
+    useEditor.getState().reset();
+    setHover(null);
     setSel(null);
     setDragging(false);
     setBusy(false);
-  }, []);
+  }, [stage]);
+
+  // Before the next paint, so the annotations are clipped to the area in the same frame.
+  useLayoutEffect(() => stage.setArea(sel), [stage, sel]);
+
+  // While this page holds annotations, a drag on another monitor must not discard them.
+  useEffect(() => useEditor.subscribe((now, before) => {
+    const has = now.history.present.length > 0;
+    if (has !== before.history.present.length > 0) native.lock(has);
+  }), []);
 
   useEffect(() => {
     native.onStart(async (s) => {
@@ -51,6 +75,8 @@ export function Overlay() {
       c.width = s.width;
       c.height = s.height;
       c.getContext("2d", { alpha: false })!.putImageData(new ImageData(new Uint8ClampedArray(data), s.width, s.height), 0, 0);
+      stage.open(layer.current!, s.width, s.height);
+      locked.current = false;
       reset();
       setCap(s);
     });
@@ -58,6 +84,7 @@ export function Overlay() {
       const c = canvas.current;
       if (current.current === session && c) {
         c.width = c.height = 0; // also frees the image
+        stage.close();
         setCap(null);
         reset();
       }
@@ -65,7 +92,8 @@ export function Overlay() {
       void native.cleared(session);
     });
     native.onClaimed(reset);
-  }, [reset]);
+    native.onLocked((v) => { locked.current = v; });
+  }, [reset, stage]);
 
   // Runs after the image and the dimming are in the page, so the window never shows them half done.
   useLayoutEffect(() => {
@@ -74,56 +102,82 @@ export function Overlay() {
 
   const run = useCallback(async (action: CaptureAction) => {
     if (!cap || busy) return;
-    if (action === "cancel") return void native.cancel(cap.session);
-    if (!sel || drag.current) return;
+    // Esc first drops a drag in progress; it closes the capture only when nothing is being dragged.
+    if (action === "cancel") return stage.abort() ? undefined : void native.cancel(cap.session);
+    if (!sel || drag.current || stage.dragging) return;
+    const editor = useEditor.getState();
+    if (action === "undo") return editor.undo();
+    if (action === "redo") return editor.redo();
+    if (action === "delete") return editor.remove();
     setBusy(true);
     try {
-      if (action === "copy") await native.copy(cap.session, sel);
-      else await native.save(cap.session, sel, defaultFileName(new Date()));
+      // Without annotations the app crops its own original image.
+      const image = annotated() ? flatten(canvas.current!, sel, editor.history.present) : null;
+      if (action === "copy") await native.copy(cap.session, sel, image);
+      else await native.save(cap.session, sel, image, defaultFileName(new Date()));
     } catch (e) {
       toast.error(t(action === "copy" ? "capture.copyFailed" : "capture.saveFailed", { e: String(e) }));
     }
     if (current.current === cap.session) setBusy(false);
-  }, [cap, sel, busy]);
+  }, [cap, sel, busy, stage]);
 
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
       // Stops the browser's own keys, such as reload and print. Tab and Space still work the toolbar.
       if (e.code !== "Tab" && e.code !== "Space") e.preventDefault();
+      if (e.key === "Shift") stage.setSnap(true);
       const action = captureAction(e);
       if (action) void run(action);
     };
+    const up = (e: KeyboardEvent) => { if (e.key === "Shift") stage.setSnap(false); };
     const menu = (e: Event) => e.preventDefault();
     window.addEventListener("keydown", down);
+    window.addEventListener("keyup", up);
     window.addEventListener("contextmenu", menu);
     return () => {
       window.removeEventListener("keydown", down);
+      window.removeEventListener("keyup", up);
       window.removeEventListener("contextmenu", menu);
     };
-  }, [run]);
+  }, [run, stage]);
 
   const dpr = window.devicePixelRatio;
   const bounds: Size = cap ? { w: cap.width, h: cap.height } : { w: 1, h: 1 };
   const pixel = (e: React.PointerEvent) => cssToPixel({ x: e.clientX, y: e.clientY }, dpr, bounds);
 
+  /** Annotations use the exact pointer position, not whole pixels. */
+  const point = (e: React.MouseEvent): Point => ({ x: e.clientX * dpr, y: e.clientY * dpr });
+
   const onDown = (e: React.PointerEvent) => {
-    if (!cap || busy || e.button !== 0 || drag.current) return;
-    const kind = ((e.target as HTMLElement).dataset.drag ?? "new") as Drag["kind"];
+    if (!cap || busy || e.button !== 0 || drag.current || stage.dragging) return;
     e.currentTarget.setPointerCapture(e.pointerId);
-    if (kind === "new") native.claim();
+    if (stage.down(point(e), e.shiftKey)) return setHover(stage.cursor(point(e)));
+    const kind = ((e.target as HTMLElement).dataset.drag ?? "new") as Drag["kind"];
+    if (kind === "new") {
+      // A new area would discard the annotations, here or on another monitor.
+      if (annotated() || locked.current) return;
+      native.claim();
+    }
     drag.current = { kind, from: pixel(e), before: sel };
     setDragging(true);
   };
 
   const onMove = (e: React.PointerEvent) => {
     const d = drag.current;
-    if (!d) return;
+    if (!d) {
+      stage.move(point(e), e.shiftKey);
+      return setHover(stage.cursor(point(e)));
+    }
     const to = pixel(e);
     if (d.kind === "new") setSel(isClick(d.from, to) ? null : fromDrag(d.from, to));
     else if (d.before) setSel(d.kind === "move" ? moveRect(d.before, d.from, to, bounds) : resizeRect(d.before, d.kind, d.from, to, bounds));
   };
 
-  const onUp = () => {
+  const onUp = (e: React.PointerEvent) => {
+    if (stage.dragging) {
+      stage.up();
+      setHover(stage.cursor(point(e)));
+    }
     drag.current = null;
     setDragging(false);
   };
@@ -131,14 +185,14 @@ export function Overlay() {
   const screen = sizeToCss(bounds, dpr);
   const box = sel && rectToCss(sel, dpr);
   return (
-    <div className="fixed inset-0 touch-none" style={{ cursor: "crosshair" }} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}>
+    <div className="fixed inset-0 touch-none" style={{ cursor: hover ?? "crosshair" }}
+      onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} onDoubleClick={(e) => stage.doubleClick(point(e))}>
       <canvas ref={canvas} width={0} height={0} className="absolute left-0 top-0 max-w-none" style={{ width: screen.w, height: screen.h }} hidden={!cap} />
       {cap && <Dim box={box} screen={screen} />}
+      {cap && sel && box && <SelectionFrame box={box} handles={tool === "select"} cursor={hover} />}
+      <canvas ref={layer} width={0} height={0} data-testid="annotations" className="pointer-events-none absolute left-0 top-0 max-w-none" style={{ width: screen.w, height: screen.h }} hidden={!cap} />
       {cap && sel && box && (
-        <>
-          <SelectionHandles box={box} />
-          <Floating sel={sel} box={box} screen={screen} toolbar={!dragging} busy={busy} onAction={run} />
-        </>
+        <Floating sel={sel} box={box} screen={screen} toolbar={!dragging} busy={busy} onAction={run} />
       )}
       <Toaster />
       <TooltipLayer />

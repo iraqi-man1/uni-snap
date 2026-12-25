@@ -12,4 +12,9 @@ document.documentElement.dataset.view = view;
 if (view === "overlay") usePrefs.setState({ zoom: 100 });
 applyCurrent(false);
 
+// Each monitor has its own page. This keeps the last used colour and size the same in all of them.
+window.addEventListener("storage", (e) => {
+  if (e.key === "unisnap.custom" && e.newValue) usePrefs.setState({ custom: JSON.parse(e.newValue) });
+});
+
 createRoot(document.getElementById("root")!).render(view === "overlay" ? <Overlay /> : <ShortcutWindow />);

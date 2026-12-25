@@ -12,13 +12,17 @@ export interface Native {
   /** Another monitor's page took over the selection. */
   onClaimed(cb: () => void): void;
   claim(): void;
+  /** Another monitor's page holds annotations, so its selection must not be taken over. */
+  onLocked(cb: (locked: boolean) => void): void;
+  lock(locked: boolean): void;
   frame(session: number): Promise<ArrayBuffer>;
   ready(session: number): Promise<void>;
   cleared(session: number): Promise<void>;
   cancel(session: number): Promise<void>;
-  copy(session: number, rect: Rect): Promise<void>;
+  /** Without `image` the app crops its own original. With it, those RGBA rows are used instead. */
+  copy(session: number, rect: Rect, image: Uint8Array | null): Promise<void>;
   /** False when the user closed the save dialog. */
-  save(session: number, rect: Rect, name: string): Promise<boolean>;
+  save(session: number, rect: Rect, image: Uint8Array | null, name: string): Promise<boolean>;
   hotkey(): Promise<HotkeyState>;
   pauseHotkey(): Promise<void>;
   resumeHotkey(): Promise<HotkeyState>;
@@ -27,7 +31,16 @@ export interface Native {
 }
 
 const CLAIM = "overlay:claim";
+const LOCK = "overlay:lock";
 const self = () => import("@tauri-apps/api/webviewWindow").then((m) => m.getCurrentWebviewWindow());
+
+/** Sends the annotated image as bytes, ahead of the command that uses it. */
+async function sendImage(session: number, rect: Rect, image: Uint8Array | null): Promise<boolean> {
+  if (!image) return false;
+  const { invoke: raw } = await import("@tauri-apps/api/core");
+  await raw("overlay_image", image, { headers: { session: String(session), width: String(rect.w), height: String(rect.h) } });
+  return true;
+}
 
 const tauri: Native = {
   onStart: async (cb) => {
@@ -44,12 +57,21 @@ const tauri: Native = {
     const w = await self();
     await w.emit(CLAIM, w.label);
   },
+  onLocked: async (cb) => {
+    const w = await self();
+    await w.listen<{ from: string; locked: boolean }>(LOCK, (e) => e.payload.from !== w.label && cb(e.payload.locked));
+  },
+  lock: async (locked) => {
+    const w = await self();
+    await w.emit(LOCK, { from: w.label, locked });
+  },
   frame: (session) => invoke("overlay_frame", { session }),
   ready: (session) => invoke("overlay_ready", { session }),
   cleared: (session) => invoke("overlay_cleared", { session }),
   cancel: (session) => invoke("capture_cancel", { session }),
-  copy: (session, rect) => invoke("capture_copy", { session, rect }),
-  save: (session, rect, name) => invoke("capture_save", { session, rect, name }),
+  copy: async (session, rect, image) => invoke("capture_copy", { session, rect, annotated: await sendImage(session, rect, image) }),
+  save: async (session, rect, image, name) =>
+    invoke("capture_save", { session, rect, annotated: await sendImage(session, rect, image), name }),
   hotkey: () => invoke("hotkey_state"),
   pauseHotkey: () => invoke("hotkey_pause"),
   resumeHotkey: () => invoke("hotkey_resume"),

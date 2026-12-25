@@ -58,6 +58,7 @@ pub fn run() {
             overlay::overlay_frame,
             overlay::overlay_ready,
             overlay::overlay_cleared,
+            overlay::overlay_image,
             overlay::capture_cancel,
             overlay::capture_copy,
             overlay::capture_save,

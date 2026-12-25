@@ -213,10 +213,32 @@ def round_trip(app, percent, folder):
         time.sleep(0.3)
         same(Image.open(target), before, f"save at {percent}%")
 
+        # An arrow: clicks the tool in the Arabic toolbar (second from the right), draws, copies.
+        app.capture()
+        drag(a, b)
+        dpr = monitor_dpi() / 96
+        u.SetCursorPos(int(a[0] + 578 * dpr), int(b[1] + 33 * dpr))
+        time.sleep(0.2)
+        u.mouse_event(2, 0, 0, 0, 0), u.mouse_event(4, 0, 0, 0, 0)
+        time.sleep(0.2)
+        tail, tip = (a[0] + 200, a[1] + 400), (a[0] + 700, a[1] + 400)
+        drag(tail, tip)
+        ImageGrab.grab().save(OUT / f"arrow-{percent}.png")
+        press(ENTER)  # the spring may still be moving: the copy must have the settled shape
+        app.gone()
+        got, want = ImageGrab.grabclipboard().convert("RGB"), before.crop(area).convert("RGB")
+        assert got.size == want.size
+        box = ImageChops.difference(got, want).getbbox()
+        assert box, f"no arrow in the copy at {percent}%"
+        # 500 px long, bent 90 px upwards at its middle.
+        assert abs(box[0] - 200) < 8 and abs(box[2] - 700) < 8 and 290 < box[1] < 312, f"arrow at {box}"
+        r, g, _ = got.getpixel((450, 310))
+        assert r > 200 and g < 90, "the settled middle is not painted"
+
         app.capture()
         press(ESC)
         app.gone()
-        print(f"ok  {W}x{H} at {percent}% (dpi {monitor_dpi()}): copy, save and cancel are exact; overlay opened in {ms:.0f} ms", flush=True)
+        print(f"ok  {W}x{H} at {percent}% (dpi {monitor_dpi()}): copy, save and cancel are exact, the arrow is in place; overlay opened in {ms:.0f} ms", flush=True)
     finally:
         pattern.kill()
 

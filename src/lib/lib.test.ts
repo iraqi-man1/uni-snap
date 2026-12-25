@@ -73,7 +73,7 @@ describe("selection", () => {
 describe("placement", () => {
   it("keeps the toolbar and label on screen, apart from each other", () => {
     const screen = { w: 1280, h: 720 };
-    const bar = { w: 132, h: 46 };
+    const bar = { w: 560, h: 46 };
     const label = { w: 90, h: 24 };
     const inside = (p: { x: number; y: number }, s: typeof bar) =>
       p.x >= MARGIN && p.y >= MARGIN && p.x + s.w <= screen.w - MARGIN && p.y + s.h <= screen.h - MARGIN;
@@ -98,6 +98,13 @@ describe("keys", () => {
     expect(captureAction(key({ key: "s", code: "KeyS", ctrlKey: true }))).toBe("save");
     expect(captureAction(key({ key: "س", code: "KeyS", ctrlKey: true }))).toBe("save");
     expect(captureAction(key({ key: "o", code: "KeyS", ctrlKey: true }))).toBeNull(); // Dvorak
+  });
+  it("maps the editing shortcuts", () => {
+    expect(captureAction(key({ key: "ئ", code: "KeyZ", ctrlKey: true }))).toBe("undo");
+    expect(captureAction(key({ key: "y", code: "KeyY", ctrlKey: true, repeat: true }))).toBe("redo");
+    expect(captureAction(key({ key: "z", code: "KeyW", ctrlKey: true }))).toBe("undo"); // AZERTY
+    expect(captureAction(key({ key: "Delete" }))).toBe("delete");
+    expect(captureAction(key({ key: "s", code: "KeyS", ctrlKey: true, repeat: true }))).toBeNull();
   });
   it("ignores held keys, text composition and other modifiers", () => {
     for (const o of [{ repeat: true }, { isComposing: true }, { altKey: true }, { shiftKey: true }, { ctrlKey: true }])

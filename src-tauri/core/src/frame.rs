@@ -21,6 +21,15 @@ impl Frame {
         Ok(Self { width, height, rgba: data })
     }
 
+    /// From RGBA rows. Alpha is set to opaque.
+    pub fn from_rgba(width: u32, height: u32, mut rgba: Vec<u8>) -> Result<Self, String> {
+        if width == 0 || height == 0 || rgba.len() as u64 != width as u64 * height as u64 * 4 {
+            return Err(format!("{} bytes do not fit {width}x{height}", rgba.len()));
+        }
+        rgba.chunks_exact_mut(4).for_each(|px| px[3] = 255);
+        Ok(Self { width, height, rgba })
+    }
+
     /// An exact copy of the pixels in `r` (relative to this frame). A rectangle that leaves the
     /// frame is an error, never a silently smaller image.
     pub fn crop(&self, r: Rect) -> Result<Frame, String> {
@@ -73,6 +82,9 @@ mod tests {
         let f = Frame::from_bgra(2, 1, vec![1, 2, 3, 0, 4, 5, 6, 9]).unwrap();
         assert_eq!(f.rgba, [3, 2, 1, 255, 6, 5, 4, 255]);
         assert!(Frame::from_bgra(2, 2, vec![0; 4]).is_err());
+        assert_eq!(Frame::from_rgba(1, 1, vec![1, 2, 3, 0]).unwrap().rgba, [1, 2, 3, 255]);
+        assert!(Frame::from_rgba(2, 1, vec![0; 4]).is_err());
+        assert!(Frame::from_rgba(0, 0, vec![]).is_err());
     }
 
     #[test]

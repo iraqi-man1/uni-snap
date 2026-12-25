@@ -6,7 +6,10 @@ use snap_core::{Frame, Rect};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
-use tauri::{ipc::Response, AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{
+    ipc::{InvokeBody, Request, Response},
+    AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+};
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE};
 
@@ -23,6 +26,8 @@ struct Session {
     shown: bool,
     /// The save dialog is open, so the hotkey must not end the capture.
     busy: bool,
+    /// The selected area with its annotations drawn in, sent by the page just before copy or save.
+    annotated: Option<Frame>,
 }
 
 #[derive(Default)]
@@ -42,6 +47,15 @@ impl Overlay {
         let s = self.lock();
         let s = s.as_ref().filter(|s| s.id == id).ok_or("this capture has ended")?;
         s.frames.get(index).cloned().ok_or_else(|| "unknown monitor".into())
+    }
+
+    /// The image to export: the annotated one the page sent, or an exact crop of the original.
+    fn image(&self, id: u32, index: usize, rect: Rect, annotated: bool) -> Result<Frame, String> {
+        if !annotated {
+            return self.frame(id, index)?.crop(rect);
+        }
+        let image = self.lock().as_mut().filter(|s| s.id == id).and_then(|s| s.annotated.take());
+        image.filter(|f| (f.width, f.height) == (rect.w, rect.h)).ok_or_else(|| "the annotated image is missing".into())
     }
 
     fn set_busy(&self, id: u32, busy: bool) {
@@ -130,7 +144,7 @@ fn start(app: &AppHandle, state: &Overlay) -> Result<(), String> {
     let frames = screens.monitors.iter().map(|m| capture::grab(*m).map(Arc::new)).collect::<Result<Vec<_>, _>>()?;
     let id = state.next_id.fetch_add(1, Ordering::Relaxed) + 1;
     let sizes: Vec<_> = frames.iter().map(|f| (f.width, f.height)).collect();
-    *state.lock() = Some(Session { id, frames, active: screens.active, shown: false, busy: false });
+    *state.lock() = Some(Session { id, frames, active: screens.active, shown: false, busy: false, annotated: None });
 
     for (i, (monitor, (width, height))) in screens.monitors.iter().zip(sizes).enumerate() {
         let opened = window_for(app, i).and_then(|w| {
@@ -224,9 +238,26 @@ pub async fn capture_cancel(app: AppHandle, session: u32) {
     end(&app, session);
 }
 
+/// Receives the annotated image as raw bytes, with its size in the headers.
 #[tauri::command]
-pub async fn capture_copy(app: AppHandle, window: WebviewWindow, state: State<'_, Overlay>, session: u32, rect: Rect) -> Result<(), String> {
-    export::copy(state.frame(session, index_of(&window)?)?.crop(rect)?)?;
+pub async fn overlay_image(state: State<'_, Overlay>, request: Request<'_>) -> Result<(), String> {
+    let number = |name: &str| -> Result<u32, String> {
+        let value = request.headers().get(name).and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok());
+        value.ok_or_else(|| format!("missing {name}"))
+    };
+    let InvokeBody::Raw(bytes) = request.body() else { return Err("expected bytes".into()) };
+    let image = Frame::from_rgba(number("width")?, number("height")?, bytes.clone())?;
+    let session = number("session")?;
+    let mut s = state.lock();
+    s.as_mut().filter(|s| s.id == session).ok_or("this capture has ended")?.annotated = Some(image);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn capture_copy(
+    app: AppHandle, window: WebviewWindow, state: State<'_, Overlay>, session: u32, rect: Rect, annotated: bool,
+) -> Result<(), String> {
+    export::copy(state.image(session, index_of(&window)?, rect, annotated)?)?;
     end(&app, session);
     Ok(())
 }
@@ -235,10 +266,10 @@ pub async fn capture_copy(app: AppHandle, window: WebviewWindow, state: State<'_
 /// capture then stays open.
 #[tauri::command]
 pub async fn capture_save(
-    app: AppHandle, window: WebviewWindow, state: State<'_, Overlay>, session: u32, rect: Rect, name: String,
+    app: AppHandle, window: WebviewWindow, state: State<'_, Overlay>, session: u32, rect: Rect, annotated: bool, name: String,
 ) -> Result<bool, String> {
     use tauri_plugin_dialog::DialogExt;
-    let image = state.frame(session, index_of(&window)?)?.crop(rect)?;
+    let image = state.image(session, index_of(&window)?, rect, annotated)?;
     state.set_busy(session, true);
     let picked = app
         .dialog()
