@@ -1,0 +1,563 @@
+//! Drives the finished uni-snap.exe on a real Windows desktop and compares its output with the
+//! screen, pixel by pixel:
+//!
+//!     cargo test --release --test e2e -- --run [folder for screenshots]
+//!
+//! It moves the mouse, types, uses the clipboard, changes the display scale and deletes UniSnap's
+//! own settings, so it does nothing without `--run`. Use a test machine.
+#[cfg(not(windows))]
+fn main() {}
+
+#[cfg(windows)]
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.iter().position(|a| a == "--run" || a == "--pattern") {
+        Some(i) if args[i] == "--pattern" => run::pattern(),
+        Some(i) => run::all(args.get(i + 1).map(Into::into)),
+        None => println!("skipped: pass `-- --run` on a test machine"),
+    }
+}
+
+#[cfg(windows)]
+mod run {
+    use base64::Engine;
+    use snap_core::editor::Tool;
+    use snap_core::layout::{self, Item, Part};
+    use snap_core::objects::{Area, Kind};
+    use snap_core::{Config, Frame, Lang, Theme};
+    use std::path::{Path, PathBuf};
+    use std::process::{Child, Command};
+    use std::thread::sleep;
+    use std::time::{Duration, Instant};
+    use windows::core::{w, BOOL};
+    use windows::Win32::Devices::Display::*;
+    use windows::Win32::Foundation::*;
+    use windows::Win32::Graphics::Gdi::*;
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::System::ProcessStatus::*;
+    use windows::Win32::System::Registry::*;
+    use windows::Win32::System::Threading::*;
+    use windows::Win32::UI::HiDpi::*;
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+    use windows::Win32::UI::WindowsAndMessaging::*;
+
+    type P = (i32, i32);
+    const EXE: &str = env!("CARGO_BIN_EXE_uni-snap");
+
+    // ---- The screen ----
+
+    fn screen() -> (u32, u32) {
+        unsafe { (GetSystemMetrics(SM_CXSCREEN) as u32, GetSystemMetrics(SM_CYSCREEN) as u32) }
+    }
+    fn header(w: u32, h: u32) -> BITMAPINFO {
+        let bmi = BITMAPINFOHEADER { biSize: 40, biWidth: w as i32, biHeight: -(h as i32), biPlanes: 1, biBitCount: 32, ..Default::default() };
+        BITMAPINFO { bmiHeader: bmi, ..Default::default() }
+    }
+    fn grab() -> Frame {
+        let (w, h) = screen();
+        let mut data = vec![0u8; w as usize * h as usize * 4];
+        unsafe {
+            let dc = GetDC(None);
+            let mem = CreateCompatibleDC(Some(dc));
+            let bitmap = CreateCompatibleBitmap(dc, w as i32, h as i32);
+            let old = SelectObject(mem, bitmap.into());
+            BitBlt(mem, 0, 0, w as i32, h as i32, Some(dc), 0, 0, SRCCOPY).unwrap();
+            SelectObject(mem, old);
+            GetDIBits(mem, bitmap, 0, h, Some(data.as_mut_ptr() as _), &mut header(w, h), DIB_RGB_COLORS);
+            let _ = DeleteObject(bitmap.into());
+            let _ = DeleteDC(mem);
+            ReleaseDC(None, dc);
+        }
+        Frame::from_bgra(w, h, data).unwrap()
+    }
+    fn at(f: &Frame, x: i32, y: i32) -> [u8; 3] {
+        let i = (y as usize * f.width as usize + x as usize) * 4;
+        [f.rgba[i], f.rgba[i + 1], f.rgba[i + 2]]
+    }
+    fn wanted(x: i32, y: i32) -> [u8; 3] {
+        [x as u8, y as u8, ((x >> 8) << 4 | y >> 8) as u8]
+    }
+
+    /// A topmost window over the whole screen in which every pixel differs from its neighbours.
+    pub fn pattern() {
+        unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+            unsafe {
+                if msg == WM_PAINT {
+                    let (w, h) = screen();
+                    let data: Vec<u8> = (0..h as i32).flat_map(|y| (0..w as i32).flat_map(move |x| [wanted(x, y)[2], y as u8, x as u8, 0])).collect();
+                    let mut ps = PAINTSTRUCT::default();
+                    let dc = BeginPaint(hwnd, &mut ps);
+                    SetDIBitsToDevice(dc, 0, 0, w, h, 0, 0, 0, h, data.as_ptr() as _, &header(w, h), DIB_RGB_COLORS);
+                    let _ = EndPaint(hwnd, &ps);
+                    return LRESULT(0);
+                }
+                DefWindowProcW(hwnd, msg, wp, lp)
+            }
+        }
+        unsafe {
+            let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            let instance = GetModuleHandleW(None).unwrap().into();
+            RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc), hInstance: instance, lpszClassName: w!("pattern"), ..Default::default() });
+            let (w, h) = screen();
+            let ex = WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
+            CreateWindowExW(ex, w!("pattern"), w!("pattern"), WS_POPUP | WS_VISIBLE, 0, 0, w as i32, h as i32, None, None, Some(instance), None).unwrap();
+            let mut msg = MSG::default();
+            while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                DispatchMessageW(&msg);
+            }
+        }
+    }
+
+    // ---- Input ----
+
+    fn ms(n: u64) {
+        sleep(Duration::from_millis(n));
+    }
+    fn send(i: INPUT_0, kind: INPUT_TYPE) {
+        assert_eq!(unsafe { SendInput(&[INPUT { r#type: kind, Anonymous: i }], size_of::<INPUT>() as i32) }, 1, "SendInput failed");
+    }
+    fn key(vk: VIRTUAL_KEY, up: bool) {
+        let flags = if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) };
+        send(INPUT_0 { ki: KEYBDINPUT { wVk: vk, dwFlags: flags, ..Default::default() } }, INPUT_KEYBOARD);
+    }
+    fn press(keys: &[VIRTUAL_KEY]) {
+        keys.iter().for_each(|k| key(*k, false));
+        keys.iter().rev().for_each(|k| key(*k, true));
+        ms(40);
+    }
+    /// Letters of any language, whatever the keyboard layout is.
+    fn type_text(text: &str) {
+        for u in text.encode_utf16() {
+            for up in [KEYBD_EVENT_FLAGS(0), KEYEVENTF_KEYUP] {
+                send(INPUT_0 { ki: KEYBDINPUT { wScan: u, dwFlags: KEYEVENTF_UNICODE | up, ..Default::default() } }, INPUT_KEYBOARD);
+            }
+            ms(15);
+        }
+    }
+    fn go(p: P) {
+        unsafe { SetCursorPos(p.0, p.1).unwrap() };
+        ms(20);
+    }
+    fn button(up: bool) {
+        let flags = if up { MOUSEEVENTF_LEFTUP } else { MOUSEEVENTF_LEFTDOWN };
+        send(INPUT_0 { mi: MOUSEINPUT { dwFlags: flags, ..Default::default() } }, INPUT_MOUSE);
+        ms(20);
+    }
+    fn click(p: P) {
+        go(p);
+        button(false);
+        button(true);
+        ms(80);
+    }
+    fn drag(a: P, b: P) {
+        go(a);
+        button(false);
+        for i in 1..=10 {
+            go((a.0 + (b.0 - a.0) * i / 10, a.1 + (b.1 - a.1) * i / 10));
+        }
+        button(true);
+        ms(100);
+    }
+
+    // ---- The program ----
+
+    /// Screenshots go to a folder, and small copies into the log, where they can be seen without it.
+    struct Out(Option<PathBuf>);
+    impl Out {
+        fn keep(&self, name: &str, f: &Frame) {
+            if let Some(dir) = &self.0 {
+                std::fs::write(dir.join(format!("{name}.png")), f.to_png().unwrap()).unwrap();
+            }
+        }
+        fn shot(&self, name: &str) {
+            let Some(dir) = &self.0 else { return };
+            let f = grab();
+            std::fs::write(dir.join(format!("{name}.png")), f.to_png().unwrap()).unwrap();
+            let k = f.width.div_ceil(960).max(1);
+            let (w, h) = (f.width / k, f.height / k);
+            let small: Vec<u8> = (0..h).flat_map(|y| (0..w).flat_map({ let f = &f; move |x| at(f, (x * k) as i32, (y * k) as i32) })).collect();
+            let mut jpeg = Vec::new();
+            jpeg_encoder::Encoder::new(&mut jpeg, 55).encode(&small, w as u16, h as u16, jpeg_encoder::ColorType::Rgb).unwrap();
+            println!("IMAGE {name} {}", base64::engine::general_purpose::STANDARD.encode(jpeg));
+        }
+    }
+
+    fn wait<T>(what: &str, out: &Out, mut test: impl FnMut() -> Option<T>) -> T {
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(15) {
+            if let Some(t) = test() {
+                return t;
+            }
+            ms(5);
+        }
+        out.shot("failure");
+        panic!("timed out: {what}");
+    }
+
+    struct App(Child);
+    impl Drop for App {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    impl App {
+        fn start() -> Self {
+            Self(Command::new(EXE).spawn().unwrap())
+        }
+        /// Visible windows: (left, top, right, bottom).
+        fn windows(&self) -> Vec<(HWND, RECT)> {
+            unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
+                let (pid, out) = unsafe { &mut *(l.0 as *mut (u32, Vec<(HWND, RECT)>)) };
+                let (mut owner, mut r) = (0, RECT::default());
+                unsafe {
+                    GetWindowThreadProcessId(h, Some(&mut owner));
+                    if owner == *pid && IsWindowVisible(h).as_bool() && GetWindowRect(h, &mut r).is_ok() && r.right > r.left {
+                        out.push((h, r));
+                    }
+                }
+                true.into()
+            }
+            let mut found = (self.0.id(), Vec::new());
+            let _ = unsafe { EnumWindows(Some(each), LPARAM(&mut found as *mut _ as isize)) };
+            found.1
+        }
+        fn overlay(&self) -> bool {
+            let (w, h) = screen();
+            self.windows().iter().any(|(_, r)| (r.left, r.top, r.right, r.bottom) == (0, 0, w as i32, h as i32))
+        }
+        /// Opens a capture and returns how long that took.
+        fn capture(&self, out: &Out) -> u128 {
+            let t = Instant::now();
+            press(&[VK_CONTROL, VK_MENU, VK_S]);
+            wait("overlay to appear", out, || self.overlay().then_some(()));
+            let took = t.elapsed().as_millis();
+            ms(250);
+            took
+        }
+        fn gone(&self, out: &Out) {
+            wait("overlay to close", out, || self.windows().is_empty().then_some(()));
+            ms(150);
+        }
+        /// Nothing of the capture is left on the screen.
+        fn clean(&self, out: &Out) {
+            let (w, h) = screen();
+            let whole = snap_core::Rect::new(0, 0, w, h);
+            self.gone(out);
+            wait("the screen to look as before", out, || changed(&grab(), whole, 0).is_none().then_some(()));
+        }
+        fn handle(&self) -> HANDLE {
+            unsafe { OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, false, self.0.id()) }.unwrap()
+        }
+        /// Percent of one processor core.
+        fn cpu(&self, seconds: u64) -> f64 {
+            let used = || unsafe {
+                let mut t = [FILETIME::default(); 4];
+                let [a, b, c, d] = &mut t;
+                GetProcessTimes(self.handle(), a, b, c, d).unwrap();
+                [t[2], t[3]].iter().map(|f| (f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64).sum::<u64>()
+            };
+            let before = used();
+            sleep(Duration::from_secs(seconds));
+            (used() - before) as f64 / 1e7 / seconds as f64 * 100.0
+        }
+        fn memory(&self) -> f64 {
+            let mut m = PROCESS_MEMORY_COUNTERS_EX::default();
+            let size = size_of_val(&m) as u32;
+            unsafe { GetProcessMemoryInfo(self.handle(), &mut m as *mut _ as _, size) }.unwrap();
+            m.PrivateUsage as f64 / 1048576.0
+        }
+    }
+
+    // ---- Checks ----
+
+    fn clipboard() -> Frame {
+        let i = arboard::Clipboard::new().unwrap().get_image().expect("an image on the clipboard");
+        Frame { width: i.width as u32, height: i.height as u32, rgba: i.bytes.into_owned() }
+    }
+
+    /// The box around all pixels that are not the pattern's own, relative to the area.
+    fn changed(f: &Frame, area: snap_core::Rect, from_x: i32) -> Option<(i32, i32, i32, i32)> {
+        assert_eq!((f.width, f.height), (area.w, area.h), "size of the image");
+        let mut b: Option<(i32, i32, i32, i32)> = None;
+        for y in 0..f.height as i32 {
+            for x in from_x..f.width as i32 {
+                if at(f, x, y) != wanted(x + area.x, y + area.y) {
+                    let (l, t, r, d) = b.unwrap_or((x, y, x, y));
+                    b = Some((l.min(x), t.min(y), r.max(x), d.max(y)));
+                }
+            }
+        }
+        b
+    }
+    fn exact(f: &Frame, area: snap_core::Rect, what: &str) {
+        let b = changed(f, area, 0);
+        assert!(b.is_none(), "{what}: pixels differ in {b:?}");
+    }
+
+    fn scale() -> f64 {
+        unsafe {
+            let (mut x, mut y) = (0, 0);
+            GetDpiForMonitor(MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY), MDT_EFFECTIVE_DPI, &mut x, &mut y).unwrap();
+            x as f64 / 96.0
+        }
+    }
+
+    /// Changes the display's scale the way Windows Settings does (undocumented requests -3 and -4).
+    fn set_scale(percent: i32) -> bool {
+        if (scale() * 100.0).round() as i32 == percent {
+            return true;
+        }
+        #[repr(C)]
+        struct Get(DISPLAYCONFIG_DEVICE_INFO_HEADER, i32, i32, i32);
+        #[repr(C)]
+        struct Set(DISPLAYCONFIG_DEVICE_INFO_HEADER, i32);
+        let Some(step) = [100, 125, 150, 175, 200, 225, 250].iter().position(|p| *p == percent) else { return false };
+        unsafe {
+            let (mut np, mut nm) = (0, 0);
+            if GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut np, &mut nm).is_err() || np == 0 {
+                return false;
+            }
+            let (mut paths, mut modes) = (vec![DISPLAYCONFIG_PATH_INFO::default(); np as usize], vec![DISPLAYCONFIG_MODE_INFO::default(); nm as usize]);
+            if QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &mut np, paths.as_mut_ptr(), &mut nm, modes.as_mut_ptr(), None).is_err() {
+                return false;
+            }
+            let source = paths[0].sourceInfo;
+            let head = |t, size| DISPLAYCONFIG_DEVICE_INFO_HEADER { r#type: DISPLAYCONFIG_DEVICE_INFO_TYPE(t), size: size as u32, adapterId: source.adapterId, id: source.id };
+            let mut get = Get(head(-3, size_of::<Get>()), 0, 0, 0);
+            if DisplayConfigGetDeviceInfo(&mut get.0) != 0 {
+                return false;
+            }
+            let relative = step as i32 + get.1;
+            if relative > get.3 {
+                return false;
+            }
+            let set = Set(head(-4, size_of::<Set>()), relative);
+            if DisplayConfigSetDeviceInfo(&set.0) != 0 {
+                return false;
+            }
+        }
+        ms(2000);
+        (scale() * 100.0).round() as i32 == percent
+    }
+
+    fn at_scale(app: &App, percent: i32, out: &Out) {
+        let _pattern = App(Command::new(std::env::current_exe().unwrap()).arg("--pattern").spawn().unwrap());
+        wait("pattern", out, || (at(&grab(), 300, 200) == wanted(300, 200)).then_some(()));
+        ms(300);
+        let (w, h) = screen();
+        let s = scale();
+        let whole = snap_core::Rect::new(0, 0, w, h);
+        exact(&grab(), whole, "the test pattern itself");
+        let (a, b): (P, P) = ((103, 57), (w as i32 - 211, h as i32 - 173));
+        let area = snap_core::selection::from_drag(a, b);
+        let bar = layout::toolbar(Area::from(area), (w as f64, h as f64), s, true);
+        let tool = |item| {
+            let c = bar.find(item).unwrap().center();
+            click((c.x as i32, c.y as i32));
+        };
+
+        // Copy an area.
+        let opened = app.capture(out);
+        drag(a, b);
+        ms(300);
+        out.shot(&format!("overlay-{percent}"));
+        press(&[VK_RETURN]);
+        app.clean(out);
+        exact(&clipboard(), area, "copy");
+
+        // Save the whole screen.
+        app.capture(out);
+        drag((0, 0), (w as i32 - 1, h as i32 - 1));
+        press(&[VK_CONTROL, VK_S]);
+        wait("save dialog", out, || (app.windows().len() > 1).then_some(()));
+        ms(1500);
+        out.shot(&format!("save-{percent}"));
+        let file = std::env::temp_dir().join(format!("uni-snap-e2e-{percent}.png"));
+        let _ = std::fs::remove_file(&file);
+        press(&[VK_CONTROL, VK_A]);
+        type_text(&file.display().to_string());
+        press(&[VK_RETURN]);
+        app.clean(out);
+        exact(&read_png(&file), whole, "saved file");
+        std::fs::remove_file(&file).unwrap();
+
+        // An arrow. Enter follows at once, while the spring still moves: the copy has the settled shape.
+        app.capture(out);
+        drag(a, b);
+        tool(Item::Tool(Tool::Draw(Kind::Arrow)));
+        drag((a.0 + 200, a.1 + 400), (a.0 + 700, a.1 + 400));
+        out.shot(&format!("arrow-{percent}"));
+        press(&[VK_RETURN]);
+        app.clean(out);
+        let got = clipboard();
+        out.keep("arrow-copy", &got);
+        let c = changed(&got, area, 0).expect("an arrow in the copy");
+        // 500 px long, bent 90 px upwards at its middle.
+        assert!((c.0 - 200).abs() < 8 && (c.2 - 700).abs() < 8 && (290..312).contains(&c.1), "arrow at {c:?}");
+        let [r, g, _] = at(&got, 450, 310);
+        assert!(r > 200 && g < 90, "the settled middle is not painted");
+
+        // Every other tool, with keys that must stay with the text.
+        app.capture(out);
+        drag(a, b);
+        tool(Item::Tool(Tool::Draw(Kind::Pixelate)));
+        drag((a.0 + 100, a.1 + 100), (a.0 + 499, a.1 + 299));
+        tool(Item::Tool(Tool::Draw(Kind::Rect)));
+        drag((a.0 + 100, a.1 + 400), (a.0 + 499, a.1 + 599));
+        tool(Item::Tool(Tool::Draw(Kind::Highlight)));
+        drag((a.0 + 120, a.1 + 700), (a.0 + 480, a.1 + 700));
+        tool(Item::Tool(Tool::Draw(Kind::Text)));
+        click((a.0 + 1200, a.1 + 500));
+        type_text("السلام Unix");
+        press(&[VK_BACK]);
+        press(&[VK_CONTROL, VK_S]);
+        press(&[VK_CONTROL, VK_Z]);
+        press(&[VK_CONTROL, VK_Y]);
+        press(&[VK_DELETE]);
+        press(&[VK_RETURN]);
+        type_text("abc");
+        ms(100);
+        out.shot(&format!("typing-{percent}"));
+        press(&[VK_ESCAPE]);
+        assert!(app.overlay(), "Esc while typing must not end the capture");
+        tool(Item::Tool(Tool::Draw(Kind::Arrow))); // nothing selected: no handles on screen
+        go((a.0 + 5, a.1 + 5));
+        ms(500);
+        let shown = grab().crop(area).unwrap();
+        out.shot(&format!("tools-{percent}"));
+        press(&[VK_RETURN]);
+        app.clean(out);
+        let got = clipboard();
+        out.keep("tools-copy", &got);
+        let block = (18.0 * s + 0.5).floor() as i32;
+        for y in 100..300 {
+            for x in 100..500 {
+                let corner = (100 + (x - 100) / block * block, 100 + (y - 100) / block * block);
+                assert_eq!(at(&got, x, y), at(&got, corner.0, corner.1), "the block at {corner:?} is not flat");
+            }
+        }
+        for (p, painted) in [((100, 500), true), ((499, 500), true), ((99, 500), false), ((300, 500), false), ((300, 700), true)] {
+            assert_eq!(at(&got, p.0, p.1) != wanted(p.0 + area.x, p.1 + area.y), painted, "pixel {p:?}");
+        }
+        let text = changed(&got, area, 510).expect("text in the copy");
+        assert!(text.2 <= 1203 && text.0 < 1200 - (60.0 * s) as i32, "Arabic text at {text:?}");
+        assert!(text.3 - text.1 > (40.0 * s) as i32, "two lines of text: {text:?}");
+        let differ = shown.rgba.chunks(4).zip(got.rgba.chunks(4)).filter(|(a, b)| (0..3).any(|i| a[i].abs_diff(b[i]) > 60)).count();
+        assert!(differ < 400, "the copy differs from the screen in {differ} pixels");
+
+        app.capture(out);
+        press(&[VK_ESCAPE]);
+        app.clean(out);
+        println!("ok  {w}x{h} at {percent}%: copy and save are exact, every tool is in place; opened in {opened} ms");
+    }
+
+    fn read_png(file: &Path) -> Frame {
+        let mut reader = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(file).unwrap())).read_info().unwrap();
+        let mut data = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut data).unwrap();
+        let rgba = data.chunks(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+        Frame { width: info.width, height: info.height, rgba }
+    }
+
+    /// The command Windows runs at sign-in.
+    fn starts_with_windows() -> Option<String> {
+        let (mut data, mut size) = ([0u16; 1024], 2048);
+        let key = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+        let r = unsafe { RegGetValueW(HKEY_CURRENT_USER, key, w!("UniSnap"), RRF_RT_REG_SZ, None, Some(data.as_mut_ptr() as _), Some(&mut size)) };
+        r.is_ok().then(|| String::from_utf16_lossy(&data[..size as usize / 2 - 1]))
+    }
+
+    fn settings(folder: &Path, out: &Out) {
+        let _ = std::fs::remove_dir_all(folder);
+        let app = App::start();
+        let hwnd = wait("settings on the first start", out, || app.windows().first().map(|w| w.0));
+        ms(700);
+        out.shot("settings-ar");
+        assert!(starts_with_windows().is_some_and(|c| c.contains("uni-snap.exe")), "autostart is on by default");
+        let config = || Config::parse(&std::fs::read_to_string(folder.join("config.json")).unwrap_or_default());
+        let mut rtl = true;
+        let mut press_part = |part: Part| {
+            let (parts, _) = layout::settings(scale(), rtl, false);
+            let c = parts.iter().find(|(p, _)| *p == part).unwrap().1.center();
+            let mut p = POINT { x: c.x as i32, y: c.y as i32 };
+            let _ = unsafe { ClientToScreen(hwnd, &mut p) };
+            click((p.x, p.y));
+            ms(200);
+            if let Part::Lang(l) = part {
+                rtl = l == Lang::Ar;
+            }
+        };
+        press_part(Part::Autostart);
+        assert_eq!(starts_with_windows(), None, "autostart can be turned off");
+        press_part(Part::Lang(Lang::En));
+        press_part(Part::Theme(Theme::Dark));
+        assert_eq!((config().lang, config().theme), (Lang::En, Theme::Dark));
+        out.shot("settings-en-dark");
+        press_part(Part::HotkeyButton);
+        press(&[VK_K]);
+        out.shot("settings-invalid");
+        press(&[VK_CONTROL, VK_SHIFT, VK_K]);
+        ms(200);
+        assert_eq!(config().hotkey, "Ctrl+Shift+KeyK");
+        press_part(Part::HotkeyButton);
+        press(&[VK_CONTROL, VK_MENU, VK_S]);
+        ms(200);
+        assert_eq!(config().hotkey, "Ctrl+Alt+KeyS");
+        press_part(Part::Theme(Theme::Light));
+        press_part(Part::Lang(Lang::Ar));
+        assert!(!config().auto_update);
+        press(&[VK_ESCAPE]);
+        app.gone(out);
+        println!("ok  settings: autostart, language, theme and hotkey change and are stored");
+    }
+
+    pub fn all(dir: Option<PathBuf>) {
+        let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        if let Some(d) = &dir {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let out = Out(dir);
+        let folder = PathBuf::from(std::env::var_os("APPDATA").unwrap()).join("iq.unitoolapp.snap");
+        settings(&folder, &out);
+
+        let app = App::start();
+        ms(1500);
+        assert!(app.windows().is_empty(), "only the tray icon");
+        assert_eq!(starts_with_windows(), None, "a new start must not undo the user's choice");
+        println!("idle before any capture: {:.2}% of one core, {:.1} MB", app.cpu(5), app.memory());
+        let mut failed = Vec::new();
+        for percent in [100, 125, 150, 175, 200] {
+            if !set_scale(percent) {
+                println!("SKIPPED {percent}%: this display does not offer it");
+            } else if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| at_scale(&app, percent, &out))).is_err() {
+                failed.push(percent);
+                (0..3).for_each(|_| {
+                    press(&[VK_ESCAPE]);
+                    ms(400);
+                });
+            }
+        }
+        set_scale(100);
+        ms(1000);
+        let (cpu, memory) = (app.cpu(5), app.memory());
+        println!("idle after all captures: {cpu:.2}% of one core, {memory:.1} MB");
+        assert!(failed.is_empty(), "failed at {failed:?}");
+        assert!(cpu < 1.0, "not idle in the tray");
+        let files: Vec<_> = std::fs::read_dir(&folder).unwrap().map(|f| f.unwrap().file_name()).collect();
+        assert_eq!(files, ["config.json"], "captures must not leave files behind");
+
+        // A second start only shows the settings of the first.
+        let mut second = App::start();
+        assert!(second.0.wait().unwrap().success());
+        wait("settings after a second start", &out, || (app.windows().len() == 1).then_some(()));
+        drop(app);
+
+        unsafe { RegisterHotKey(None, 1, MOD_CONTROL | MOD_ALT, VK_S.0 as u32) }.expect("take the hotkey");
+        let app = App::start();
+        wait("settings when the hotkey is taken", &out, || (!app.windows().is_empty()).then_some(()));
+        ms(500);
+        out.shot("hotkey-taken");
+        println!("ok  one running copy, and a taken hotkey is reported");
+    }
+}

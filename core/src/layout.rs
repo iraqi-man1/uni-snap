@@ -1,0 +1,272 @@
+//! Where everything goes: the toolbar and size label around a selection, and the settings window.
+//! Sizes are written for 100% and multiplied by the scale. Arabic mirrors left and right.
+use crate::config::{Lang, Theme};
+use crate::editor::{StrokeSize, Tool, COLORS, SIZES};
+use crate::objects::{Area, KINDS};
+
+pub const GAP: f64 = 10.0;
+pub const MARGIN: f64 = 8.0;
+const PAD: f64 = 5.0;
+pub const BUTTON: f64 = 36.0;
+const SWATCH: f64 = 34.0;
+const SPACE: f64 = 4.0;
+const DIVIDER: f64 = 13.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Item {
+    Tool(Tool),
+    Color(usize),
+    Size(StrokeSize),
+    Undo,
+    Redo,
+    Copy,
+    Save,
+    Cancel,
+    Divider,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Toolbar {
+    pub area: Area,
+    pub items: Vec<(Item, Area)>,
+}
+
+fn groups() -> [Vec<Item>; 5] {
+    [
+        std::iter::once(Tool::Select).chain(KINDS.map(Tool::Draw)).map(Item::Tool).collect(),
+        (0..COLORS.len()).map(Item::Color).collect(),
+        SIZES.map(Item::Size).to_vec(),
+        vec![Item::Undo, Item::Redo],
+        vec![Item::Copy, Item::Save, Item::Cancel],
+    ]
+}
+
+fn mirror(a: &mut Area, width: f64) {
+    a.x = width - a.right();
+}
+
+/// The toolbar for a selection. Groups move to another row when the screen is too narrow.
+pub fn toolbar(sel: Area, screen: (f64, f64), scale: f64, rtl: bool) -> Toolbar {
+    let most = screen.0 / scale - 2.0 * MARGIN;
+    let (mut items, mut x, mut y, mut width) = (Vec::new(), PAD, PAD, 0.0f64);
+    for group in groups() {
+        let each = |i: &Item| if matches!(i, Item::Color(_)) { SWATCH } else { BUTTON };
+        let size: f64 = group.iter().map(|i| each(i) + SPACE).sum::<f64>() - SPACE;
+        if x > PAD {
+            if x + DIVIDER + size + PAD > most {
+                (x, y) = (PAD, y + BUTTON + SPACE);
+            } else {
+                items.push((Item::Divider, Area::new(x, y, DIVIDER, BUTTON)));
+                x += DIVIDER;
+            }
+        }
+        for item in group {
+            items.push((item, Area::new(x, y, each(&item), BUTTON)));
+            x += each(&item) + SPACE;
+        }
+        x -= SPACE;
+        width = width.max(x + PAD);
+    }
+    let size = (width * scale, (y + BUTTON + PAD) * scale);
+    let at = place_toolbar(sel, size, screen, scale, rtl);
+    for (_, a) in &mut items {
+        if rtl {
+            mirror(a, width);
+        }
+        *a = Area::new(at.x + a.x * scale, at.y + a.y * scale, a.w * scale, a.h * scale);
+    }
+    Toolbar { area: at, items }
+}
+
+impl Toolbar {
+    pub fn at(&self, p: crate::Point) -> Option<Item> {
+        self.items.iter().find(|(i, a)| *i != Item::Divider && a.contains(p)).map(|(i, _)| *i)
+    }
+    pub fn find(&self, item: Item) -> Option<Area> {
+        self.items.iter().find(|(i, _)| *i == item).map(|(_, a)| *a)
+    }
+}
+
+fn inside(v: f64, size: f64, max: f64, scale: f64) -> f64 {
+    v.min(max - size - MARGIN * scale).max(MARGIN * scale)
+}
+
+/// Below the selection, else above it, else inside at the bottom. Aligned to the end side.
+fn place_toolbar(sel: Area, size: (f64, f64), screen: (f64, f64), scale: f64, rtl: bool) -> Area {
+    let (w, h) = size;
+    let (gap, margin) = (GAP * scale, MARGIN * scale);
+    let x = inside(if rtl { sel.x } else { sel.right() - w }, w, screen.0, scale);
+    let (below, above) = (sel.bottom() + gap, sel.y - gap - h);
+    let y = if below + h + margin <= screen.1 {
+        below
+    } else if above >= margin {
+        above
+    } else {
+        sel.bottom() - h - gap
+    };
+    Area::new(x, inside(y, h, screen.1, scale), w, h)
+}
+
+/// The size label: above the selection at its start side, or just inside it, out of the toolbar's way.
+pub fn place_label(sel: Area, size: (f64, f64), screen: (f64, f64), scale: f64, rtl: bool, bar: Option<Area>) -> Area {
+    let (w, h) = size;
+    let (gap, margin) = (GAP * scale / 2.0, MARGIN * scale);
+    let x = inside(if rtl { sel.right() - w } else { sel.x }, w, screen.0, scale);
+    let free = |y: f64| {
+        let a = Area::new(x, y, w, h);
+        y >= margin && a.bottom() + margin <= screen.1 && !bar.is_some_and(|b| b.overlaps(&a))
+    };
+    let mut options = vec![sel.y - gap - h, sel.y + gap, sel.bottom() + gap];
+    options.extend(bar.iter().flat_map(|b| [b.y - gap - h, b.bottom() + gap]));
+    let y = options.iter().copied().find(|y| free(*y)).unwrap_or(inside(options[0], h, screen.1, scale));
+    Area::new(x, y, w, h)
+}
+
+/// The parts of the settings window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Card,
+    HotkeyTitle,
+    HotkeyBadge,
+    HotkeyBody,
+    HotkeyKeys,
+    HotkeyButton,
+    HotkeyMessage,
+    GeneralTitle,
+    LangLabel,
+    Lang(Lang),
+    ThemeLabel,
+    Theme(Theme),
+    AutostartLabel,
+    Autostart,
+    UpdatesTitle,
+    UpdateButton,
+    Version,
+    UpdateStatus,
+    AutoUpdateLabel,
+    AutoUpdate,
+    Privacy,
+}
+
+impl Part {
+    pub fn is_control(self) -> bool {
+        use Part::*;
+        matches!(self, HotkeyButton | Lang(_) | Theme(_) | Autostart | UpdateButton | AutoUpdate)
+    }
+}
+
+pub const SETTINGS_WIDTH: f64 = 560.0;
+
+/// All parts in their Tab order, and the height of the window's inside.
+pub fn settings(scale: f64, rtl: bool, message: bool) -> (Vec<(Part, Area)>, f64) {
+    use Part::*;
+    let mut parts = Vec::new();
+    let mut add = |p, x, y, w, h| parts.push((p, Area::new(x, y, w, h)));
+    let mut top = 20.0;
+
+    let height = if message { 190.0 } else { 146.0 };
+    add(Card, 20.0, top, 520.0, height);
+    add(HotkeyTitle, 40.0, top + 14.0, 340.0, 24.0);
+    add(HotkeyBadge, 430.0, top + 14.0, 90.0, 24.0);
+    add(HotkeyBody, 40.0, top + 42.0, 480.0, 42.0);
+    add(HotkeyKeys, 40.0, top + 94.0, 350.0, 36.0);
+    add(HotkeyButton, 410.0, top + 94.0, 110.0, 36.0);
+    if message {
+        add(HotkeyMessage, 40.0, top + 142.0, 480.0, 34.0);
+    }
+    top += height + 14.0;
+
+    add(Card, 20.0, top, 520.0, 186.0);
+    add(GeneralTitle, 40.0, top + 14.0, 480.0, 24.0);
+    let mut y = top + 48.0;
+    add(LangLabel, 40.0, y, 170.0, 36.0);
+    add(Lang(crate::Lang::Ar), 220.0, y, 150.0, 36.0);
+    add(Lang(crate::Lang::En), 370.0, y, 150.0, 36.0);
+    y += 44.0;
+    add(ThemeLabel, 40.0, y, 170.0, 36.0);
+    for (i, t) in [crate::Theme::Light, crate::Theme::Dark, crate::Theme::System].into_iter().enumerate() {
+        add(Theme(t), 220.0 + 100.0 * i as f64, y, 100.0, 36.0);
+    }
+    y += 44.0;
+    add(AutostartLabel, 40.0, y, 420.0, 36.0);
+    add(Autostart, 484.0, y + 8.0, 36.0, 20.0);
+    top += 186.0 + 14.0;
+
+    add(Card, 20.0, top, 520.0, 142.0);
+    add(UpdatesTitle, 40.0, top + 14.0, 280.0, 24.0);
+    add(UpdateButton, 340.0, top + 12.0, 180.0, 36.0);
+    add(Version, 40.0, top + 46.0, 280.0, 22.0);
+    add(UpdateStatus, 40.0, top + 68.0, 480.0, 22.0);
+    add(AutoUpdateLabel, 40.0, top + 96.0, 420.0, 36.0);
+    add(AutoUpdate, 484.0, top + 104.0, 36.0, 20.0);
+    top += 142.0 + 12.0;
+    add(Privacy, 24.0, top, 512.0, 42.0);
+    top += 42.0 + 14.0;
+
+    for (_, a) in &mut parts {
+        if rtl {
+            mirror(a, SETTINGS_WIDTH);
+        }
+        *a = Area::new(a.x * scale, a.y * scale, a.w * scale, a.h * scale);
+    }
+    (parts, top * scale)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn toolbar_and_label_stay_on_screen_and_apart() {
+        let label = |s: f64| (90.0 * s, 24.0 * s);
+        for (screen, scale) in [((1920.0, 1080.0), 1.0), ((1920.0, 1080.0), 1.5), ((1920.0, 1080.0), 2.0), ((1280.0, 800.0), 2.0), ((3840.0, 2160.0), 1.25)] {
+            let ok = |a: &Area| {
+                let m = MARGIN * scale - 1e-6;
+                a.x >= m && a.y >= m && a.right() <= screen.0 - m && a.bottom() <= screen.1 - m
+            };
+            for rtl in [true, false] {
+                for x in (0..screen.0 as i32).step_by(191) {
+                    for y in (0..screen.1 as i32).step_by(97) {
+                        for (w, h) in [(4.0, 4.0), (60.0, 400.0), (400.0, 60.0), screen] {
+                            let sel = Area::new(x as f64, y as f64, f64::min(w, screen.0 - x as f64), f64::min(h, screen.1 - y as f64));
+                            let bar = toolbar(sel, screen, scale, rtl);
+                            let l = place_label(sel, label(scale), screen, scale, rtl, Some(bar.area));
+                            assert!(ok(&bar.area) && ok(&l) && !bar.area.overlaps(&l), "{screen:?} {scale} {rtl} {sel:?} {:?} {l:?}", bar.area);
+                            for (i, a) in &bar.items {
+                                assert!(bar.area.contains(a.center()) && a.right() <= bar.area.right(), "{i:?}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn toolbar_is_mirrored_in_arabic() {
+        let sel = Area::new(300.0, 100.0, 1200.0, 500.0);
+        let [en, ar] = [false, true].map(|rtl| toolbar(sel, (1920.0, 1080.0), 1.0, rtl));
+        let x = |b: &Toolbar, i| b.find(i).unwrap().x;
+        assert!(x(&en, Item::Tool(Tool::Select)) < x(&en, Item::Cancel));
+        assert!(x(&ar, Item::Tool(Tool::Select)) > x(&ar, Item::Cancel));
+        assert_eq!((en.area.right(), ar.area.x), (sel.right(), sel.x));
+        assert_eq!(en.items.iter().filter(|(i, _)| *i == Item::Divider).count(), 4);
+        let copy = en.find(Item::Copy).unwrap().center();
+        assert_eq!(en.at(copy), Some(Item::Copy));
+    }
+
+    #[test]
+    fn settings_parts_never_overlap() {
+        for (rtl, message) in [(false, false), (true, true)] {
+            let (parts, height) = settings(1.5, rtl, message);
+            let real: Vec<_> = parts.iter().filter(|(p, _)| *p != Part::Card).collect();
+            for (i, (p, a)) in real.iter().enumerate() {
+                assert!(a.x >= 0.0 && a.right() <= SETTINGS_WIDTH * 1.5 && a.bottom() <= height, "{p:?}");
+                for (q, b) in &real[i + 1..] {
+                    assert!(!a.grown(-0.5).overlaps(&b.grown(-0.5)), "{p:?} {q:?}");
+                }
+            }
+            assert_eq!(parts.iter().any(|(p, _)| *p == Part::HotkeyMessage), message);
+        }
+    }
+}

@@ -1,6 +1,3 @@
-node_modules/
-dist/
 target/
-gen/
 *.log
-*.tsbuildinfo
+/out/

@@ -5,7 +5,9 @@
 
 ---
 
-Uni Snap is a Windows tray app (Tauri 2 + React) built on the Ali App Blueprint. It starts with Windows unless you turn that off. Everything stays on the device: no uploads, accounts or telemetry. A screenshot reaches the disk only when you save it. The only network use is the updater, which asks GitHub for new versions and is off until you turn it on in Settings.
+Uni Snap is a small Windows tray app (Windows 10 version 1703 or later), written completely in Rust. It draws with Direct2D and DirectWrite, the drawing and text functions of Windows itself, so it needs no browser engine and no framework.
+
+Everything stays on the device: no uploads, accounts or telemetry. A screenshot reaches the disk only when you save it. The only network use is the updater, which asks GitHub for new versions and is off until you turn it on in Settings. It starts with Windows unless you turn that off.
 
 | Key | Action |
 |---|---|
@@ -15,6 +17,7 @@ Uni Snap is a Windows tray app (Tauri 2 + React) built on the Ali App Blueprint.
 | Esc | Drop the drag in progress, or cancel the capture |
 | Ctrl+Z, Ctrl+Y | Undo, redo |
 | Delete | Remove the selected object |
+| Tab, Space | Move through the toolbar and press a button |
 | Shift while dragging an arrow end | Snap to 15 degree steps |
 | Double-click a text | Edit it. Enter adds a line; Esc or a click outside ends typing |
 | Double-click the middle handle | Make the arrow straight |
@@ -22,32 +25,26 @@ Uni Snap is a Windows tray app (Tauri 2 + React) built on the Ali App Blueprint.
 ## Development
 
 ```bash
-npm install
-npm run dev          # browser preview at http://localhost:1440/?view=overlay
-npx tauri dev        # the desktop app (Windows)
-```
-
-```bash
-npm run typecheck && npm test
-npm run check:overlay                     # the pages in Chromium at 100% to 200% (needs Playwright)
-(cd src-tauri && cargo test --workspace)  # Windows; on other systems: cd src-tauri/core && cargo test
-python tests/windows_e2e.py src-tauri/target/release/uni-snap.exe out   # real app, test machine only
+cargo run                                   # on Windows
+cargo test -p snap-core                     # all logic, on any system
+cargo test --workspace                      # on Windows: also screen reading and clipboard
+cargo test --release --test e2e -- --run out  # drives the real app; use a test machine
 ```
 
 | Path | What |
 |---|---|
-| `src/lib/` | Pure logic: coordinates, selection, placement, keys. `native.ts` is the bridge to the app. |
-| `src/annotate/` | Annotation objects, arrow geometry, spring, text layout, pixelation, history, drawing, and the canvas that ties them together. |
-| `src/overlay/`, `src/settings/` | The frozen screen, and the settings window. |
-| `src-tauri/core/` | Pure Rust: rectangles, cropping, PNG, configuration. Runs on any OS. |
-| `src-tauri/src/` | Windows: screen reading, overlay windows, hotkey, tray, clipboard and files. |
-| `kit/` | The vendored Blueprint. Do not edit app code into it. |
+| `core/` | Everything that needs no Windows: arrow geometry, spring, objects, editing, text model, undo, pixelation, layout, settings, texts in both languages. |
+| `app/src/gfx.rs`, `draw.rs` | Direct2D and DirectWrite, and how objects are drawn. Screen and export use the same code. |
+| `app/src/overlay.rs`, `settings.rs` | The frozen screen, and the settings window. |
+| `app/src/main.rs` | The message loop, hotkey, tray and what happens when. |
+| `app/tests/e2e.rs` | The test that drives the finished program. |
+| `installer/UniSnap.nsi` | The installer (NSIS). |
 
-Positions are physical pixels everywhere except when drawing (`src/lib/coords.ts`). Rust keeps the original image and crops it; with annotations, the page draws them on the same original pixels. Display scaling cannot change an export.
+Positions are physical pixels everywhere. Each monitor has its own window at its own scale, and exports are cut from the original image, so display scaling cannot change them.
 
 ## Releasing
 
-1. `npm run bump X.Y.Z`, and add a `## vX.Y.Z` section to `CHANGELOG.md`.
-2. Merge to the default branch, then start the "Test and build" workflow by hand. After all tests pass it publishes the installers with `SHA256SUMS.txt`.
+1. Change `version` in `Cargo.toml`, and add a `## vX.Y.Z` section to `CHANGELOG.md`.
+2. Merge to the default branch, then start the "Test and build" workflow by hand. After all tests pass it publishes the installer with `SHA256SUMS.txt`.
 
-Every other run only keeps the installers as a build artifact. The updater reads `repo` in `src/app.config.ts` and needs that repository to be public.
+Every other run only keeps the installer as a build artifact. The updater reads `REPO` in `app/src/update.rs` and needs that repository to be public.

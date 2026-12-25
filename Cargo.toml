@@ -1,0 +1,15 @@
+[workspace]
+members = ["core", "app"]
+resolver = "2"
+
+# The one place that holds the version.
+[workspace.package]
+version = "0.10.0"
+edition = "2021"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true
