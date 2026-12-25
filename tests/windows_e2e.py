@@ -23,6 +23,7 @@ if sys.argv[1] == "--pattern":  # child process: a full-screen window in which e
     img = Image.new("RGB", (W, H))
     img.putdata([(x & 255, y & 255, (x >> 8) << 4 | y >> 8) for y in range(H) for x in range(W)])
     root.overrideredirect(True)
+    root.attributes("-topmost", True)  # other windows must not come forward between two captures
     root.geometry(f"{W}x{H}+0+0")
     photo = ImageTk.PhotoImage(img)
     tk.Label(root, image=photo, bd=0, highlightthickness=0).place(x=0, y=0)
@@ -145,10 +146,6 @@ def same(got, want, what):
     assert box is None, f"{what}: pixels differ in {box}"
 
 
-class Header(ctypes.Structure):
-    _fields_ = [("type", ctypes.c_int), ("size", w.UINT), ("adapter", ctypes.c_int64), ("id", w.UINT)]
-
-
 def set_scale(percent):
     """Changes the primary display's scale the way Windows Settings does (an undocumented call)."""
     steps = [100, 125, 150, 175, 200, 225, 250, 300, 350]
@@ -164,7 +161,7 @@ def set_scale(percent):
 
     paths, modes = w.UINT(), w.UINT()
     u.GetDisplayConfigBufferSizes(2, ctypes.byref(paths), ctypes.byref(modes))
-    pbuf, mbuf = (ctypes.c_byte * (72 * paths.value))(), (ctypes.c_byte * (64 * modes.value))()
+    pbuf, mbuf = (ctypes.c_ubyte * (72 * paths.value))(), (ctypes.c_ubyte * (64 * modes.value))()
     if u.QueryDisplayConfig(2, ctypes.byref(paths), pbuf, ctypes.byref(modes), mbuf, None):
         return False
     adapter = int.from_bytes(bytes(pbuf[:8]), "little", signed=True)
@@ -239,6 +236,8 @@ def round_trip(app, percent, folder):
         got, want = ImageGrab.grabclipboard().convert("RGB"), before.crop(area).convert("RGB")
         assert got.size == want.size
         box = ImageChops.difference(got, want).getbbox()
+        if not box or box[0] < 100:
+            got.save(OUT / "got.png"), want.save(OUT / "want.png")
         assert box, f"no arrow in the copy at {percent}%"
         # 500 px long, bent 90 px upwards at its middle.
         assert abs(box[0] - 200) < 8 and abs(box[2] - 700) < 8 and 290 < box[1] < 312, f"arrow at {box}"
