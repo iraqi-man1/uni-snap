@@ -166,7 +166,7 @@ async function arrows(dpr) {
   close(b.tip, { x: a.tip.x + 30, y: a.tip.y + 50 }, "moved");
   assert.deepEqual(b.bend, a.bend);
   await page.getByRole("radio").nth(3).click();
-  await page.getByRole("button", { name: "Thick" }).click();
+  await page.getByRole("button", { name: "Large" }).click();
   const [styled] = await objects(page);
   assert.equal(styled.width, 13 * dpr);
   assert.notEqual(styled.color, b.color);
@@ -203,6 +203,126 @@ async function arrows(dpr) {
   assert.deepEqual(result.middle, [0x23, 0x74, 0xe1], "settled middle is painted in the chosen colour");
   await page.close();
   return `arrows at ${dpr * 100}%`;
+}
+
+async function otherTools(dpr) {
+  const { page, drag, calls } = await overlay(dpr);
+  const pick = (name) => page.getByRole("button", { name, exact: true }).click();
+  await drag([100, 100], [2100, 1200]);
+
+  await pick("Rectangle");
+  await drag([300, 200], [700, 420]);
+  await pick("Highlighter");
+  await drag([800, 300], [1300, 320]);
+  await pick("Pixelate");
+  await drag([1403, 205], [1799, 455]);
+  let list = await objects(page);
+  assert.deepEqual(list.map((o) => o.type), ["rect", "highlight", "pixelate"]);
+  assert.deepEqual([list[0].x, list[0].y, list[0].w, list[0].h], [300, 200, 401, 221]);
+  assert.notEqual(list[0].color, list[1].color, "the highlighter has its own colour");
+
+  // Typing: capture keys belong to the text.
+  await pick("Text");
+  await page.mouse.click(400 / dpr, 700 / dpr);
+  const box = page.getByTestId("text");
+  await page.keyboard.type("Hello مرحبا 123");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("abc");
+  await page.keyboard.press("Control+s");
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Delete");
+  await page.keyboard.type("z");
+  await page.keyboard.press("Control+z");
+  await page.keyboard.press("Control+y");
+  assert.equal(await box.inputValue(), "Hello مرحبا 123\nzbc");
+  await page.keyboard.press("Escape"); // ends typing only
+  assert.equal(await box.count(), 0);
+  assert.equal((await calls("save")).length + (await calls("copy")).length + (await calls("cancel")).length, 0);
+  assert.equal((await objects(page)).length, 4);
+
+  // Arabic starts at the click and grows to the left. The toolbar changes it while typing.
+  await page.mouse.click(1800 / dpr, 700 / dpr);
+  await page.keyboard.type("السلام عليكم، Uni Snap (نسخة 2)");
+  assert.equal(await box.getAttribute("dir"), "rtl");
+  await page.getByRole("radio").nth(3).click();
+  assert.equal(await box.count(), 1);
+  // The letters must not move when typing ends: the editor and the canvas have to agree.
+  const area = { x: 1000 / dpr, y: 640 / dpr, width: 820 / dpr, height: 120 / dpr };
+  const ink = (png) => page.evaluate(async (b64) => {
+    const img = await createImageBitmap(await (await fetch("data:image/png;base64," + b64)).blob());
+    const c = new OffscreenCanvas(img.width, img.height).getContext("2d");
+    c.drawImage(img, 0, 0);
+    const { data } = c.getImageData(0, 0, img.width, img.height);
+    let [x0, y0, x1, y1, n] = [1e9, 1e9, -1, -1, 0];
+    for (let i = 0; i < data.length; i += 4)
+      if (Math.abs(data[i] - 0x23) + Math.abs(data[i + 1] - 0x74) + Math.abs(data[i + 2] - 0xe1) < 12) {
+        const [x, y] = [(i / 4) % img.width, Math.floor(i / 4 / img.width)];
+        [x0, y0, x1, y1, n] = [Math.min(x0, x), Math.min(y0, y), Math.max(x1, x), Math.max(y1, y), n + 1];
+      }
+    return { box: [x0, y0, x1, y1], n };
+  }, png.toString("base64"));
+  await page.evaluate(() => (document.querySelector('[data-testid="text"]').style.caretColor = "transparent"));
+  const typing = await ink(await page.screenshot({ clip: area }));
+  if (shots) await page.screenshot({ path: `${shots}/typing-${dpr * 100}.png` });
+  await page.mouse.click(1200 / dpr, 900 / dpr); // ends typing, starts nothing new
+  assert.equal(await box.count(), 0);
+  list = await objects(page);
+  assert.equal(list.length, 5);
+  close(list[4], { x: 1800, y: list[4].y }, "Arabic text starts at the click");
+  await pick("Rectangle"); // clears the dashed outline
+  await page.waitForTimeout(150);
+  const drawn = await ink(await page.screenshot({ clip: area }));
+  assert(typing.n > 200 && drawn.n > 200, JSON.stringify({ typing, drawn }));
+  for (let i = 0; i < 4; i++) assert(Math.abs(typing.box[i] - drawn.box[i]) <= 2, `text moved: ${JSON.stringify({ typing, drawn })}`);
+
+  // Double click edits; emptying a text removes it.
+  await pick("Select and move");
+  await page.mouse.dblclick(1700 / dpr, 700 / dpr);
+  await box.waitFor();
+  await page.keyboard.press("Control+a");
+  await page.keyboard.press("Delete");
+  await page.keyboard.press("Escape");
+  assert.equal((await objects(page)).length, 4);
+  await page.keyboard.press("Control+z");
+  assert.equal((await objects(page)).length, 5);
+  if (shots) await page.screenshot({ path: `${shots}/tools-${dpr * 100}.png` });
+
+  // The export: flat opaque blocks, a crisp rectangle, and the same pixels as the screen.
+  await page.mouse.click(1950 / dpr, 1100 / dpr);
+  await page.keyboard.press("Control+s");
+  await page.waitForFunction(() => window.snap.calls.some((x) => x.name === "save"));
+  const seen = (await page.screenshot({ scale: "device" })).toString("base64");
+  const bad = await page.evaluate(async (b64) => {
+    const { rect, image } = window.snap.calls.find((x) => x.name === "save");
+    const list = window.snap.editor.getState().history.present;
+    const at = (X, Y) => { const i = ((Y - rect.y) * rect.w + X - rect.x) * 4; return [image[i], image[i + 1], image[i + 2], image[i + 3]]; };
+    const original = (X, Y) => [X & 255, Y & 255, ((X >> 8) << 4) | (Y >> 8), 255];
+    const problems = [];
+    const p = list[2];
+    const block = Math.round(p.width);
+    for (let y = 0; y < p.h; y++)
+      for (let x = 0; x < p.w; x++)
+        if (String(at(p.x + x, p.y + y)) !== String(at(p.x + x - (x % block), p.y + y - (y % block)))) return ["a block is not flat at " + [x, y]];
+    if (String(at(p.x - 1, p.y + 5)) !== String(original(p.x - 1, p.y + 5))) problems.push("pixelation leaks out");
+    const r = list[0];
+    for (const [x, y, inside] of [[r.x, r.y + 90, true], [r.x + r.w - 1, r.y + 90, true], [r.x - 1, r.y + 90, false], [r.x + 100, r.y + 100, false]])
+      if ((String(at(x, y)) !== String(original(x, y))) !== inside) problems.push("rectangle line at " + [x, y]);
+    const img = await createImageBitmap(await (await fetch("data:image/png;base64," + b64)).blob());
+    const c = new OffscreenCanvas(img.width, img.height).getContext("2d", { willReadFrequently: true });
+    c.drawImage(img, 0, 0);
+    const { data } = c.getImageData(0, 0, img.width, img.height);
+    let far = 0;
+    for (let Y = 180; Y < 1100; Y++)
+      for (let X = 180; X < 2000; X++) {
+        const [a, i] = [((Y - rect.y) * rect.w + X - rect.x) * 4, (Y * img.width + X) * 4];
+        if (Math.max(Math.abs(image[a] - data[i]), Math.abs(image[a + 1] - data[i + 1]), Math.abs(image[a + 2] - data[i + 2])) > 3) far++;
+      }
+    if (far) problems.push(`${far} pixels differ from the screen`);
+    return problems;
+  }, seen);
+  assert.deepEqual(bad, []);
+  await page.close();
+  return `text, rectangle, highlighter, pixelate at ${dpr * 100}%`;
 }
 
 async function reducedMotion() {
@@ -285,7 +405,7 @@ async function arabic() {
 }
 
 try {
-  for (const done of await Promise.all([...[1, 1.25, 1.5, 2].map(atScale), ...[1, 1.5].map(arrows), reducedMotion(), shortcutWindow(), arabic()])) console.log("ok", done);
+  for (const done of await Promise.all([...[1, 1.25, 1.5, 2].map(atScale), ...[1, 1.5].map(arrows), ...[1, 1.25, 2].map(otherTools), reducedMotion(), shortcutWindow(), arabic()])) console.log("ok", done);
   console.log("ok", await manyArrows());
 } finally {
   await browser.close();

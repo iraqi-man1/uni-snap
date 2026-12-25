@@ -7,7 +7,7 @@
 
 Uni Snap is a Windows tray app (Tauri 2 + React) built on the Ali App Blueprint. Everything stays on the device: no uploads, accounts or telemetry. A screenshot reaches the disk only when you save it.
 
-**Status:** phase 2 of 4 (capture, arrows, undo and redo).
+**Status:** phase 3 of 4 (capture, all annotation tools, undo and redo).
 
 | Key | Action |
 |---|---|
@@ -18,6 +18,7 @@ Uni Snap is a Windows tray app (Tauri 2 + React) built on the Ali App Blueprint.
 | Ctrl+Z, Ctrl+Y | Undo, redo |
 | Delete | Remove the selected object |
 | Shift while dragging an arrow end | Snap to 15 degree steps |
+| Double-click a text | Edit it. Enter adds a line; Esc or a click outside ends typing |
 | Double-click the middle handle | Make the arrow straight |
 
 ## Development
@@ -38,7 +39,7 @@ python tests/windows_e2e.py src-tauri/target/release/uni-snap.exe out   # real a
 | Path | What |
 |---|---|
 | `src/lib/` | Pure logic: coordinates, selection, placement, keys. `native.ts` is the bridge to the app. |
-| `src/annotate/` | Arrow geometry, spring, history, drawing, and the canvas that ties them together. |
+| `src/annotate/` | Annotation objects, arrow geometry, spring, text layout, pixelation, history, drawing, and the canvas that ties them together. |
 | `src/overlay/`, `src/shortcut/` | The frozen screen, and the hotkey window. |
 | `src-tauri/core/` | Pure Rust: rectangles, cropping, PNG, configuration. Runs on any OS. |
 | `src-tauri/src/` | Windows: screen reading, overlay windows, hotkey, tray, clipboard and files. |

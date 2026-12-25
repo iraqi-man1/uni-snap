@@ -213,11 +213,11 @@ def round_trip(app, percent, folder):
         time.sleep(0.3)
         same(Image.open(target), before, f"save at {percent}%")
 
-        # An arrow: clicks the tool in the Arabic toolbar (second from the right), draws, copies.
+        # An arrow: clicks the tool in the Arabic toolbar (second from the right, 63 px into an 801 px wide bar), draws, copies.
         app.capture()
         drag(a, b)
         dpr = monitor_dpi() / 96
-        u.SetCursorPos(int(a[0] + 578 * dpr), int(b[1] + 33 * dpr))
+        u.SetCursorPos(int(a[0] + 738 * dpr), int(b[1] + 33 * dpr))
         time.sleep(0.2)
         u.mouse_event(2, 0, 0, 0, 0), u.mouse_event(4, 0, 0, 0, 0)
         time.sleep(0.2)

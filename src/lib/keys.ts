@@ -21,3 +21,12 @@ export function captureAction(e: KeyInfo): CaptureAction | null {
   if (e.repeat) return null;
   return e.key === "Escape" ? "cancel" : e.key === "Enter" ? "copy" : e.key === "Delete" ? "delete" : null;
 }
+
+/**
+ * While text is typed, every key belongs to the text. This only names the browser's own shortcuts
+ * (save, print, reload, find) that must do nothing.
+ */
+export function blockedWhileTyping(e: KeyInfo): boolean {
+  if (/^F\d+$/.test(e.key)) return true;
+  return e.ctrlKey && !e.altKey && /^[a-z]$/.test(letterOf(e)) && !"acvxyz".includes(letterOf(e));
+}

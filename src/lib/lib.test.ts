@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { cssToPixel, rectToCss, type Rect } from "./coords";
 import { defaultFileName } from "./filename";
 import { hotkeyFrom, hotkeyLabels } from "./hotkey";
-import { captureAction } from "./keys";
+import { blockedWhileTyping, captureAction } from "./keys";
 import { MARGIN, placeLabel, placeToolbar } from "./placement";
 import { fromDrag, HANDLES, isClick, moveRect, resizeRect } from "./selection";
 
@@ -73,7 +73,7 @@ describe("selection", () => {
 describe("placement", () => {
   it("keeps the toolbar and label on screen, apart from each other", () => {
     const screen = { w: 1280, h: 720 };
-    const bar = { w: 560, h: 46 };
+    const bar = { w: 830, h: 46 };
     const label = { w: 90, h: 24 };
     const inside = (p: { x: number; y: number }, s: typeof bar) =>
       p.x >= MARGIN && p.y >= MARGIN && p.x + s.w <= screen.w - MARGIN && p.y + s.h <= screen.h - MARGIN;
@@ -109,6 +109,13 @@ describe("keys", () => {
   it("ignores held keys, text composition and other modifiers", () => {
     for (const o of [{ repeat: true }, { isComposing: true }, { altKey: true }, { shiftKey: true }, { ctrlKey: true }])
       expect(captureAction(key({ key: "Enter", ...o }))).toBeNull();
+  });
+  it("leaves editing keys to the text and blocks the browser's own", () => {
+    for (const k of ["a", "c", "v", "x", "y", "z"]) expect(blockedWhileTyping(key({ key: k, ctrlKey: true }))).toBe(false);
+    for (const k of ["s", "p", "r", "f"]) expect(blockedWhileTyping(key({ key: k, ctrlKey: true }))).toBe(true);
+    expect(blockedWhileTyping(key({ key: "س", code: "KeyS", ctrlKey: true }))).toBe(true);
+    expect(blockedWhileTyping(key({ key: "s" }))).toBe(false);
+    expect(blockedWhileTyping(key({ key: "F5" }))).toBe(true);
   });
   it("records hotkeys", () => {
     expect(hotkeyFrom(key({ code: "ControlLeft", ctrlKey: true }))).toBeNull();

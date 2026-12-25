@@ -10,14 +10,18 @@ import { Toaster, TooltipLayer } from "@blueprint/shared/overlays";
 import { toast } from "@blueprint/shared/services";
 import { useEditor } from "../annotate/editor";
 import { flatten } from "../annotate/render";
+import type { Annotation } from "../annotate/objects";
+import type { Pixels } from "../annotate/pixelate";
 import { Stage } from "../annotate/stage";
+import { loadFonts } from "../annotate/text";
 import { cssToPixel, rectToCss, sizeToCss, type Point, type Rect, type Size } from "../lib/coords";
 import { defaultFileName } from "../lib/filename";
-import { captureAction, type CaptureAction } from "../lib/keys";
+import { blockedWhileTyping, captureAction, type CaptureAction } from "../lib/keys";
 import { native, type CaptureStart } from "../lib/native";
 import { placeLabel, placeToolbar } from "../lib/placement";
 import { fromDrag, isClick, moveRect, resizeRect, type Handle } from "../lib/selection";
 import { SelectionFrame } from "./SelectionFrame";
+import { TextEditor } from "./TextEditor";
 import { Toolbar } from "./Toolbar";
 
 interface Drag {
@@ -29,6 +33,7 @@ interface Drag {
 
 const twoFrames = () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
 
+const textsOf = (list: Annotation[]) => list.map((o) => (o.type === "text" ? o.text : "")).join("");
 const annotated = () => useEditor.getState().history.present.length > 0;
 
 export function Overlay() {
@@ -36,6 +41,8 @@ export function Overlay() {
   const layer = useRef<HTMLCanvasElement>(null);
   /** Another monitor holds annotations. */
   const locked = useRef(false);
+  /** The frozen image, for pixelation and the export. */
+  const pixels = useRef<Pixels | null>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const current = useRef(0);
   const drag = useRef<Drag | null>(null);
@@ -65,6 +72,10 @@ export function Overlay() {
     if (has !== before.history.present.length > 0) native.lock(has);
   }), []);
 
+  // Text in letters not seen before may still be loading its font: draw again once it is there.
+  const texts = useEditor((s) => textsOf(s.history.present));
+  useEffect(() => void loadFonts(texts || undefined).then(() => stage.redraw()), [stage, texts]);
+
   useEffect(() => {
     native.onStart(async (s) => {
       if (current.current === s.session) return;
@@ -75,7 +86,8 @@ export function Overlay() {
       c.width = s.width;
       c.height = s.height;
       c.getContext("2d", { alpha: false })!.putImageData(new ImageData(new Uint8ClampedArray(data), s.width, s.height), 0, 0);
-      stage.open(layer.current!, s.width, s.height);
+      pixels.current = { data: new Uint8ClampedArray(data), width: s.width, height: s.height };
+      stage.open(layer.current!, pixels.current);
       locked.current = false;
       reset();
       setCap(s);
@@ -84,6 +96,7 @@ export function Overlay() {
       const c = canvas.current;
       if (current.current === session && c) {
         c.width = c.height = 0; // also frees the image
+        pixels.current = null;
         stage.close();
         setCap(null);
         reset();
@@ -106,13 +119,17 @@ export function Overlay() {
     if (action === "cancel") return stage.abort() ? undefined : void native.cancel(cap.session);
     if (!sel || drag.current || stage.dragging) return;
     const editor = useEditor.getState();
+    editor.finish(); // the toolbar can be used while typing
     if (action === "undo") return editor.undo();
     if (action === "redo") return editor.redo();
     if (action === "delete") return editor.remove();
     setBusy(true);
     try {
       // Without annotations the app crops its own original image.
-      const image = annotated() ? flatten(canvas.current!, sel, editor.history.present) : null;
+      const list = useEditor.getState().history.present;
+      const text = textsOf(list);
+      if (text) await loadFonts(text);
+      const image = list.length ? flatten(pixels.current!, sel, list) : null;
       if (action === "copy") await native.copy(cap.session, sel, image);
       else await native.save(cap.session, sel, image, defaultFileName(new Date()));
     } catch (e) {
@@ -123,6 +140,12 @@ export function Overlay() {
 
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
+      const { editing, finish } = useEditor.getState();
+      if (editing) {
+        if (blockedWhileTyping(e)) e.preventDefault();
+        if (e.key === "Escape" && !e.isComposing) finish();
+        return;
+      }
       // Stops the browser's own keys, such as reload and print. Tab and Space still work the toolbar.
       if (e.code !== "Tab" && e.code !== "Space") e.preventDefault();
       if (e.key === "Shift") stage.setSnap(true);
@@ -186,11 +209,13 @@ export function Overlay() {
   const box = sel && rectToCss(sel, dpr);
   return (
     <div className="fixed inset-0 touch-none" style={{ cursor: hover ?? "crosshair" }}
-      onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} onDoubleClick={(e) => stage.doubleClick(point(e))}>
+      onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} onDoubleClick={(e) => stage.doubleClick(point(e))}
+      onMouseDown={(e) => e.preventDefault() /* keeps the focus in a text that was just opened */}>
       <canvas ref={canvas} width={0} height={0} className="absolute left-0 top-0 max-w-none" style={{ width: screen.w, height: screen.h }} hidden={!cap} />
       {cap && <Dim box={box} screen={screen} />}
       {cap && sel && box && <SelectionFrame box={box} handles={tool === "select"} cursor={hover} />}
       <canvas ref={layer} width={0} height={0} data-testid="annotations" className="pointer-events-none absolute left-0 top-0 max-w-none" style={{ width: screen.w, height: screen.h }} hidden={!cap} />
+      {cap && <TextEditor />}
       {cap && sel && box && (
         <Floating sel={sel} box={box} screen={screen} toolbar={!dragging} busy={busy} onAction={run} />
       )}

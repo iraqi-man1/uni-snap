@@ -2,9 +2,13 @@ import { describe, expect, it } from "vitest";
 import type { Point } from "../lib/coords";
 import { bendFor, controlFor, curveAt, DEFAULT_BEND, distance, distanceToCurve, handleAt, middleOf, outline, snapAngle, STRAIGHT } from "./arrow";
 import { commit, newHistory, redo, undo } from "./history";
-import { moveHandle, objectAt, put, translate, type Arrow } from "./objects";
+import { moveHandle as move, objectAt, put, translate, type Annotation, type AnyHandle, type Arrow } from "./objects";
+import { mosaic, type Pixels } from "./pixelate";
 import { MAX_DT, springAt, stepSpring } from "./spring";
+import { directionOf, tidy } from "./text";
 
+const BOUNDS = { w: 1000, h: 800 };
+const moveHandle = (a: Arrow, h: AnyHandle, to: Point, snap: boolean) => move(a, h, to, snap, BOUNDS) as Arrow;
 const near = (a: Point, b: Point, digits = 6) => {
   expect(a.x).toBeCloseTo(b.x, digits);
   expect(a.y).toBeCloseTo(b.y, digits);
@@ -164,11 +168,73 @@ describe("undo and redo", () => {
   });
   it("does not change earlier versions of the objects", () => {
     const [a, b] = [arrow(), arrow({ id: 2 })];
-    let h = newHistory([a, b]);
+    let h = newHistory<Annotation[]>([a, b]);
     h = commit(h, put(h.present, translate(a, 10, 5) as Arrow));
     expect(h.present.map((o) => o.id)).toEqual([1, 2]);
-    expect(h.present[0].start).toEqual({ x: 110, y: 105 });
+    expect((h.present[0] as Arrow).start).toEqual({ x: 110, y: 105 });
     expect(undo(h).present[0]).toBe(a);
     expect(translate(a, 0, 0)).toBe(a);
+  });
+});
+
+describe("rectangles and highlighter", () => {
+  const box: Annotation = { id: 3, type: "rect", color: "#000", width: 4, x: 100, y: 100, w: 200, h: 120 };
+  it("stays on whole pixels", () => {
+    expect(translate(box, 3.4, -2.6)).toMatchObject({ x: 103, y: 97, w: 200, h: 120 });
+    expect(move(box, "se", { x: 350.4, y: 260.7 }, false, BOUNDS)).toMatchObject({ x: 100, y: 100, w: 250, h: 161 });
+    expect(move(box, "n", { x: 0, y: 150 }, false, BOUNDS)).toMatchObject({ x: 100, y: 150, w: 200, h: 70 });
+  });
+  it("is grabbed by its line, not its inside; a pixelated area by its inside", () => {
+    expect(objectAt([box], { x: 200, y: 106 }, 10)).toBe(box);
+    expect(objectAt([box], { x: 200, y: 160 }, 10)).toBeNull();
+    const covered: Annotation = { ...box, type: "pixelate" };
+    expect(objectAt([covered], { x: 200, y: 160 }, 10)).toBe(covered);
+  });
+  it("grabs and moves a stroke", () => {
+    const h: Annotation = { id: 4, type: "highlight", color: "#000", width: 20, points: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 50 }] };
+    expect(objectAt([h], { x: 50, y: 12 }, 10)).toBe(h);
+    expect(objectAt([h], { x: 50, y: 25 }, 10)).toBeNull();
+    expect(translate(h, 1, 2)).toMatchObject({ points: [{ x: 1, y: 2 }, { x: 101, y: 2 }, { x: 101, y: 52 }] });
+  });
+});
+
+describe("pixelation", () => {
+  const src: Pixels = { width: 50, height: 40, data: new Uint8ClampedArray(50 * 40 * 4).map((_, i) => (i % 4 === 3 ? 255 : (i * 7919) % 256)) };
+  it("covers the area with opaque average colours", () => {
+    const m = mosaic(src, { x: 10, y: 5, w: 25, h: 20 }, 10)!;
+    expect([m.cols, m.rows, m.block]).toEqual([3, 2, 10]);
+    expect(m.area).toEqual({ x: 10, y: 5, w: 25, h: 20 });
+    for (let i = 3; i < m.rgba.length; i += 4) expect(m.rgba[i]).toBe(255);
+  });
+  it("never shows a strip of nearly original pixels at a cut-off edge", () => {
+    const average = (x0: number, y0: number) => {
+      let red = 0;
+      for (let y = y0; y < y0 + 10; y++) for (let x = x0; x < x0 + 10; x++) red += src.data[(y * 50 + x) * 4];
+      return Math.round(red / 100);
+    };
+    // The last column is one pixel wide, the last row too. Both average a whole block.
+    const m = mosaic(src, { x: 10, y: 5, w: 21, h: 21 }, 10)!;
+    expect(m.rgba[2 * 4]).toBe(average(30, 5));
+    expect(m.rgba[8 * 4]).toBe(average(30, 25));
+    // At the image's own edge the whole block is taken from further in.
+    expect(mosaic(src, { x: 49, y: 39, w: 1, h: 1 }, 10)!.rgba[0]).toBe(average(40, 30));
+  });
+  it("covers every touched pixel and stays inside the image", () => {
+    expect(mosaic(src, { x: -5.5, y: 30.2, w: 20, h: 100 }, 10)!.area).toEqual({ x: 0, y: 30, w: 15, h: 10 });
+    expect(mosaic(src, { x: 60, y: 0, w: 5, h: 5 }, 10)).toBeNull();
+  });
+});
+
+describe("text direction", () => {
+  it("follows the first letter", () => {
+    expect(directionOf("مرحبا world", "ltr")).toBe("rtl");
+    expect(directionOf("Hello مرحبا", "rtl")).toBe("ltr");
+    expect(directionOf("123 - مرحبا", "ltr")).toBe("rtl");
+    expect(directionOf("١٢٣", "ltr")).toBe("ltr");
+    expect(directionOf("", "rtl")).toBe("rtl");
+  });
+  it("tidies the ends only", () => {
+    expect(tidy("\n\n  a\r\n\n b \n ")).toBe("  a\n\n b");
+    expect(tidy(" \n ")).toBe("");
   });
 });
