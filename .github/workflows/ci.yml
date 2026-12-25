@@ -49,14 +49,20 @@ jobs:
           path: out/*
 
       - name: Install, start, update and uninstall
+        timeout-minutes: 5
         shell: pwsh
         run: |
           $setup = (Get-ChildItem out/*-setup.exe).FullName
           $dir = "$env:LOCALAPPDATA/UniSnap"; $exe = "$dir/uni-snap.exe"
           $run = "HKCU:/Software/Microsoft/Windows/CurrentVersion/Run"
           $entry = "HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall/UniSnap"
+          # Not Start-Process -Wait: that also waits for the app the installer starts, which stays open.
+          function Go($file, $options) {
+            $p = Start-Process $file -ArgumentList $options -PassThru
+            if (!$p.WaitForExit(60000)) { throw "$file $options did not finish within a minute" }
+          }
           function Running { @(Get-Process uni-snap -ErrorAction Ignore).Count }
-          Start-Process $setup -ArgumentList /S -Wait
+          Go $setup /S
           if (!(Test-Path $exe)) { throw "not installed in $dir" }
           Write-Host "installed $((Get-ItemProperty $entry).DisplayName) $((Get-ItemProperty $entry).DisplayVersion)"
           Start-Process $exe; Start-Sleep 3
@@ -64,13 +70,14 @@ jobs:
           if (!(Get-ItemProperty $run).UniSnap) { throw "does not start with Windows" }
           # As the updater does it: over the running app, which must come back.
           $old = (Get-Process uni-snap).Id
-          Start-Process $setup -ArgumentList "/P", "/UPDATE", "/R" -Wait; Start-Sleep 3
+          Go $setup @("/P", "/UPDATE", "/R"); Start-Sleep 3
           if ((Running) -ne 1 -or (Get-Process uni-snap).Id -eq $old) { throw "the app did not restart after an update" }
-          Start-Process "$dir/uninstall.exe" -ArgumentList /S -Wait; Start-Sleep 5
+          Go "$dir/uninstall.exe" /S; Start-Sleep 5
           if ((Test-Path $exe) -or (Test-Path $entry) -or (Get-ItemProperty $run).UniSnap -or (Running)) { throw "the uninstaller left something behind" }
           Write-Host "ok  installed, updated while running, and uninstalled"
 
       - name: Drive the real app
+        timeout-minutes: 12
         shell: pwsh
         run: |
           Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Continue
