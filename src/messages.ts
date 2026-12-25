@@ -21,6 +21,14 @@ registerMessages("ar", {
   "capture.copyFailed": "تعذّر النسخ: {e}",
   "capture.saveFailed": "تعذّر الحفظ: {e}",
 
+  "settings.appearance": "المظهر واللغة",
+  "settings.language": "اللغة",
+  "settings.theme": "الوضع",
+  "settings.theme.light": "فاتح",
+  "settings.theme.dark": "داكن",
+  "settings.theme.system": "تلقائي",
+  "settings.privacy": "تبقى لقطاتك على هذا الجهاز. لا يتصل التطبيق بالإنترنت إلا للتحقق من التحديثات عندما تطلب ذلك.",
+
   "hotkey.title": "اختصار الالتقاط",
   "hotkey.body": "يعمل Uni Snap من شريط النظام بجانب الساعة. اضغط الاختصار في أي وقت لالتقاط جزء من الشاشة.",
   "hotkey.change": "تغيير",
@@ -52,6 +60,14 @@ registerMessages("en", {
   "tool.size.l": "Large",
   "capture.copyFailed": "Could not copy: {e}",
   "capture.saveFailed": "Could not save: {e}",
+
+  "settings.appearance": "Appearance and language",
+  "settings.language": "Language",
+  "settings.theme": "Theme",
+  "settings.theme.light": "Light",
+  "settings.theme.dark": "Dark",
+  "settings.theme.system": "System",
+  "settings.privacy": "Your screenshots stay on this device. The app uses the internet only to look for updates, and only when you ask it to.",
 
   "hotkey.title": "Capture shortcut",
   "hotkey.body": "Uni Snap runs in the system tray, next to the clock. Press the shortcut at any time to capture part of the screen.",

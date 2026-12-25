@@ -1,15 +1,16 @@
 {
   "name": "uni-snap",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.9.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b",
     "test": "vitest run",
-    "check:overlay": "node scripts/check-overlay.mjs",
-    "tauri": "tauri"
+    "check:overlay": "vite build --logLevel error && node scripts/check-overlay.mjs",
+    "tauri": "tauri",
+    "bump": "node scripts/bump-version.mjs"
   },
   "dependencies": {
     "@fontsource/ibm-plex-sans-arabic": "^5.3.0",

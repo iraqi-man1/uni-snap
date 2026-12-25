@@ -83,7 +83,9 @@ fn window_for(app: &AppHandle, index: usize) -> tauri::Result<WebviewWindow> {
     if let Some(w) = app.get_webview_window(&label) {
         return Ok(w);
     }
-    let w = WebviewWindowBuilder::new(app, &label, WebviewUrl::App("index.html?view=overlay".into()))
+    // One page also looks for updates, if the user turned that on.
+    let page = if index == 0 { "index.html?view=overlay&main" } else { "index.html?view=overlay" };
+    let w = WebviewWindowBuilder::new(app, &label, WebviewUrl::App(page.into()))
         .title("Uni Snap")
         .visible(false)
         .focused(false)

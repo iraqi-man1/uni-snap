@@ -5,13 +5,11 @@
 
 ---
 
-Uni Snap is a Windows tray app (Tauri 2 + React) built on the Ali App Blueprint. Everything stays on the device: no uploads, accounts or telemetry. A screenshot reaches the disk only when you save it.
-
-**Status:** phase 3 of 4 (capture, all annotation tools, undo and redo).
+Uni Snap is a Windows tray app (Tauri 2 + React) built on the Ali App Blueprint. Everything stays on the device: no uploads, accounts or telemetry. A screenshot reaches the disk only when you save it. The only network use is the updater, which asks GitHub for new versions and is off until you turn it on in Settings.
 
 | Key | Action |
 |---|---|
-| Ctrl+Alt+S | Start a capture, or end the open one (can be changed from the tray) |
+| Ctrl+Alt+S | Start a capture, or end the open one (can be changed in Settings) |
 | Enter | Copy |
 | Ctrl+S | Save as PNG |
 | Esc | Drop the drag in progress, or cancel the capture |
@@ -31,7 +29,7 @@ npx tauri dev        # the desktop app (Windows)
 
 ```bash
 npm run typecheck && npm test
-npm run check:overlay                     # the overlay in Chromium at 100% to 200% (needs Playwright)
+npm run check:overlay                     # the pages in Chromium at 100% to 200% (needs Playwright)
 (cd src-tauri && cargo test --workspace)  # Windows; on other systems: cd src-tauri/core && cargo test
 python tests/windows_e2e.py src-tauri/target/release/uni-snap.exe out   # real app, test machine only
 ```
@@ -40,9 +38,16 @@ python tests/windows_e2e.py src-tauri/target/release/uni-snap.exe out   # real a
 |---|---|
 | `src/lib/` | Pure logic: coordinates, selection, placement, keys. `native.ts` is the bridge to the app. |
 | `src/annotate/` | Annotation objects, arrow geometry, spring, text layout, pixelation, history, drawing, and the canvas that ties them together. |
-| `src/overlay/`, `src/shortcut/` | The frozen screen, and the hotkey window. |
+| `src/overlay/`, `src/settings/` | The frozen screen, and the settings window. |
 | `src-tauri/core/` | Pure Rust: rectangles, cropping, PNG, configuration. Runs on any OS. |
 | `src-tauri/src/` | Windows: screen reading, overlay windows, hotkey, tray, clipboard and files. |
 | `kit/` | The vendored Blueprint. Do not edit app code into it. |
 
 Positions are physical pixels everywhere except when drawing (`src/lib/coords.ts`). Rust keeps the original image and crops it; with annotations, the page draws them on the same original pixels. Display scaling cannot change an export.
+
+## Releasing
+
+1. `npm run bump X.Y.Z`, and add a `## vX.Y.Z` section to `CHANGELOG.md`.
+2. Merge to the default branch, then start the "Test and build" workflow by hand. After all tests pass it publishes the installers with `SHA256SUMS.txt`.
+
+Every other run only keeps the installers as a build artifact. The updater reads `repo` in `src/app.config.ts` and needs that repository to be public.

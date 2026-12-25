@@ -1,4 +1,4 @@
-// Drives the overlay page in Chromium at every supported scale and checks it against real pixels.
+// Drives the overlay and settings pages in Chromium at every supported scale and checks it against real pixels.
 // Needs Playwright on this machine. Run: npm run check:overlay   (add a folder to keep screenshots)
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
@@ -7,7 +7,8 @@ import assert from "node:assert/strict";
 const { chromium } = createRequire(import.meta.url)("playwright");
 const shots = process.argv[2];
 const url = "http://localhost:1440/";
-const server = spawn(process.execPath, ["node_modules/vite/bin/vite.js"], { stdio: "ignore" });
+// The production build, as in the app. Run "npm run build" first; the npm script does.
+const server = spawn(process.execPath, ["node_modules/vite/bin/vite.js", "preview", "--port", "1440", "--strictPort"], { stdio: "ignore" });
 for (let i = 0; !(await fetch(url).catch(() => null)); i++) {
   assert(i < 100, "vite did not start");
   await new Promise((r) => setTimeout(r, 100));
@@ -372,12 +373,16 @@ async function manyArrows() {
   return `30 arrows on 4K: ${took.median.toFixed(2)} ms per step, 95% under ${took.p95.toFixed(2)} ms (script time)`;
 }
 
-async function shortcutWindow() {
+async function settingsWindow() {
   for (const lang of ["en", "ar"]) {
-    const page = await browser.newPage({ viewport: { width: 520, height: 400 }, deviceScaleFactor: 2 });
-    await page.addInitScript((l) => localStorage.setItem("unisnap.lang", JSON.stringify(l)), lang);
+    // One context, like the app: every window shares its storage.
+    const context = await browser.newContext({ viewport: { width: 620, height: 680 }, deviceScaleFactor: 2 });
+    await context.addInitScript((l) => localStorage.getItem("unisnap.lang") ?? localStorage.setItem("unisnap.lang", JSON.stringify(l)), lang);
+    const capture = await context.newPage();
+    await capture.goto(url + "?view=overlay&main");
+    const page = await context.newPage();
     await page.goto(url);
-    const change = page.getByRole("button", { name: /Change|تغيير/ });
+    const change = page.getByRole("button", { name: /^(Change|تغيير)$/ });
     await change.click();
     await page.keyboard.press("k");
     await page.getByRole("alert").waitFor();
@@ -388,10 +393,27 @@ async function shortcutWindow() {
     await page.getByRole("alert").waitFor();
     assert.match(await page.getByRole("alert").textContent(), /Ctrl\+Alt\+T/);
     assert.equal(await page.getByTestId("keys").textContent(), "CtrlShiftK");
-    if (shots) await page.screenshot({ path: `${shots}/shortcut-${lang}.png` });
-    await page.close();
+    if (shots) await page.screenshot({ path: `${shots}/settings-${lang}.png` });
+
+    // Theme and language reach the overlay page at once, and the tray is told.
+    await page.getByText(/^(Dark|داكن)$/).click();
+    await capture.waitForFunction(() => document.documentElement.dataset.theme === "dark");
+    const other = lang === "en" ? "ar" : "en";
+    await page.getByText(other === "ar" ? "العربية" : "English", { exact: true }).click();
+    await capture.waitForFunction((l) => document.documentElement.lang === l, other);
+    assert.equal(await page.evaluate(() => document.documentElement.dir), other === "ar" ? "rtl" : "ltr");
+    assert.equal(await page.evaluate(() => window.snap.calls.findLast((c) => c.name === "language").lang), other);
+    if (shots) await page.screenshot({ path: `${shots}/settings-dark-${other}.png` });
+
+    // Nothing may use the network until the user turns updates on.
+    const outside = [];
+    context.on("request", (r) => new URL(r.url()).host !== new URL(url).host && !/^(data|blob):/.test(r.url()) && outside.push(r.url()));
+    await page.waitForTimeout(4500); // the updater's own start-up delay is four seconds
+    assert.deepEqual(outside, []);
+    assert.equal(await page.getByRole("switch").getAttribute("aria-checked"), "false");
+    await context.close();
   }
-  return "shortcut window";
+  return "settings window, live theme and language, no network by default";
 }
 
 async function arabic() {
@@ -405,7 +427,7 @@ async function arabic() {
 }
 
 try {
-  for (const done of await Promise.all([...[1, 1.25, 1.5, 2].map(atScale), ...[1, 1.5].map(arrows), ...[1, 1.25, 2].map(otherTools), reducedMotion(), shortcutWindow(), arabic()])) console.log("ok", done);
+  for (const done of await Promise.all([...[1, 1.25, 1.5, 2].map(atScale), ...[1, 1.5].map(arrows), ...[1, 1.25, 2].map(otherTools), reducedMotion(), settingsWindow(), arabic()])) console.log("ok", done);
   console.log("ok", await manyArrows());
 } finally {
   await browser.close();

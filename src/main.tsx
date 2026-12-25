@@ -2,19 +2,28 @@ import "./app.config";
 import { createRoot } from "react-dom/client";
 import "./index.css";
 import { applyCurrent, usePrefs } from "@blueprint/settings/prefs";
+import { kit } from "@blueprint/shared/config";
+import { keepChecking, reportUpdates } from "./lib/updates";
 import { Overlay } from "./overlay/Overlay";
-import { ShortcutWindow } from "./shortcut/ShortcutWindow";
+import { SettingsWindow } from "./settings/SettingsWindow";
 
-const view = new URLSearchParams(location.search).get("view") === "overlay" ? "overlay" : "settings";
-document.documentElement.dataset.view = view;
+const query = new URLSearchParams(location.search);
+const overlay = query.get("view") === "overlay";
+document.documentElement.dataset.view = overlay ? "overlay" : "settings";
 
 // Page zoom would break the match between CSS pixels and screen pixels, so the overlay ignores it.
-if (view === "overlay") usePrefs.setState({ zoom: 100 });
+if (overlay) usePrefs.setState({ zoom: 100 });
 applyCurrent(false);
 
-// Each monitor has its own page. This keeps the last used colour and size the same in all of them.
+// Every window has its own page. A setting changed in one shows in the others at once.
 window.addEventListener("storage", (e) => {
-  if (e.key === "unisnap.custom" && e.newValue) usePrefs.setState({ custom: JSON.parse(e.newValue) });
+  const name = e.key?.startsWith(kit.storagePrefix) ? e.key.slice(kit.storagePrefix.length) : "";
+  if (!["theme", "lang", "autoUpdate", "custom"].includes(name) || e.newValue === null) return;
+  usePrefs.setState({ [name]: JSON.parse(e.newValue) });
+  applyCurrent(false);
 });
 
-createRoot(document.getElementById("root")!).render(view === "overlay" ? <Overlay /> : <ShortcutWindow />);
+if (!overlay || query.has("main")) reportUpdates();
+if (query.has("main")) keepChecking();
+
+createRoot(document.getElementById("root")!).render(overlay ? <Overlay /> : <SettingsWindow />);

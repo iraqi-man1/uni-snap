@@ -1,4 +1,4 @@
-/** Shows the capture hotkey and records a new one. Phase 4 turns this window into the full settings. */
+/** Shows the capture hotkey and records a new one. */
 import { useCallback, useEffect, useState } from "react";
 import { Keyboard } from "lucide-react";
 import { Badge } from "@blueprint/ui/badge";
@@ -8,7 +8,7 @@ import { useT } from "@blueprint/shared/i18n";
 import { hotkeyFrom, hotkeyLabels } from "../lib/hotkey";
 import { native, type HotkeyState } from "../lib/native";
 
-export function ShortcutWindow() {
+export function HotkeyCard() {
   const t = useT();
   const [state, setState] = useState<HotkeyState | null>(null);
   const [recording, setRecording] = useState(false);
@@ -64,30 +64,28 @@ export function ShortcutWindow() {
   if (!state) return null;
   const message = error ?? (!state.active && !recording ? t("hotkey.taken", { k: hotkeyLabels(state.keys).join("+") }) : null);
   return (
-    <main className="u-page p-6">
-      <Card>
-        <CardHeader
-          icon={<Keyboard />}
-          title={t("hotkey.title")}
-          description={t("hotkey.body")}
-          actions={!recording && <Badge tone={state.active ? "success" : "danger"}>{t(state.active ? "hotkey.ready" : "hotkey.off")}</Badge>}
-        />
-        <CardBody className="flex items-center justify-between gap-4">
-          {recording ? (
-            <p role="status" className="text-accent-strong">
-              {t("hotkey.press")} <span className="text-muted">{t("hotkey.pressHint")}</span>
-            </p>
-          ) : (
-            <div dir="ltr" data-testid="keys" className="flex items-center gap-1.5">
-              {hotkeyLabels(state.keys).map((k) => <kbd key={k}>{k}</kbd>)}
-            </div>
-          )}
-          {recording
-            ? <Button onClick={() => void stop()}>{t("common.cancel")}</Button>
-            : <Button variant="primary" onClick={() => void record()}>{t("hotkey.change")}</Button>}
-        </CardBody>
-        {message && <p role="alert" className="mx-5 mb-5 rounded-md bg-danger-soft px-3 py-2 text-[13px] text-danger">{message}</p>}
-      </Card>
-    </main>
+    <Card>
+      <CardHeader
+        icon={<Keyboard />}
+        title={t("hotkey.title")}
+        description={t("hotkey.body")}
+        actions={!recording && <Badge tone={state.active ? "success" : "danger"}>{t(state.active ? "hotkey.ready" : "hotkey.off")}</Badge>}
+      />
+      <CardBody className="flex items-center justify-between gap-4">
+        {recording ? (
+          <p role="status" className="text-accent-strong">
+            {t("hotkey.press")} <span className="text-muted">{t("hotkey.pressHint")}</span>
+          </p>
+        ) : (
+          <div dir="ltr" data-testid="keys" className="flex items-center gap-1.5">
+            {hotkeyLabels(state.keys).map((k) => <kbd key={k}>{k}</kbd>)}
+          </div>
+        )}
+        {recording
+          ? <Button onClick={() => void stop()}>{t("common.cancel")}</Button>
+          : <Button variant="primary" onClick={() => void record()}>{t("hotkey.change")}</Button>}
+      </CardBody>
+      {message && <p role="alert" className="mx-5 mb-5 rounded-md bg-danger-soft px-3 py-2 text-[13px] text-danger">{message}</p>}
+    </Card>
   );
 }

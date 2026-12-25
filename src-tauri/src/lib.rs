@@ -8,9 +8,12 @@ mod export;
 mod hotkey;
 mod overlay;
 mod tray;
+mod updates;
 
 use std::time::Duration;
-use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{
+    webview::PageLoadEvent, AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 const SETTINGS: &str = "settings";
@@ -21,12 +24,12 @@ fn capture_soon(app: &AppHandle, delay: Duration) {
     std::thread::spawn(move || {
         std::thread::sleep(delay);
         if let Err(e) = overlay::toggle(&app) {
-            app.dialog().message(e).title("Uni Snap").kind(MessageDialogKind::Error).show(|_| {});
+            app.dialog().message(format!("{}\n\n{e}", tray::labels(&app).capture_failed)).title("Uni Snap").kind(MessageDialogKind::Error).show(|_| {});
         }
     });
 }
 
-/// Opens the small hotkey window. It exists only while open, so the tray costs nothing extra.
+/// Opens the settings window. It exists only while open, so the tray costs nothing extra.
 fn open_settings(app: &AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
@@ -37,10 +40,18 @@ fn open_settings(app: &AppHandle) {
         }
         let _ = WebviewWindowBuilder::new(&app, SETTINGS, WebviewUrl::App("index.html?view=settings".into()))
             .title("Uni Snap")
-            .inner_size(520.0, 320.0)
-            .resizable(false)
-            .maximizable(false)
+            .inner_size(620.0, 680.0)
+            .min_inner_size(480.0, 400.0)
+            .decorations(false) // the Blueprint draws its own title bar
             .center()
+            // Shown once drawn, so a dark theme does not start with a white flash.
+            .visible(false)
+            .on_page_load(|w, load| {
+                if load.event() == PageLoadEvent::Finished {
+                    let _ = w.show();
+                    let _ = w.set_focus();
+                }
+            })
             .build();
     });
 }
@@ -65,7 +76,13 @@ pub fn run() {
             hotkey::hotkey_state,
             hotkey::hotkey_pause,
             hotkey::hotkey_resume,
-            hotkey::hotkey_set
+            hotkey::hotkey_set,
+            hotkey::language_set,
+            tray::update_waiting,
+            updates::check_updates,
+            updates::download_update,
+            updates::install_update,
+            updates::updates_folder
         ])
         .setup(|app| {
             let app = app.handle().clone();

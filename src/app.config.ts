@@ -7,7 +7,7 @@ configureKit({
   appName: { ar: "Uni Snap", en: "Uni Snap" },
   appVersion: pkg.version,
   storagePrefix: "unisnap.",
-  repo: null, // no network use; the updater is decided in phase 4
+  repo: "iraqi-man1/uni-snap", // the updater reads its releases; works only once the repository is public
   exportFolder: "UniSnap",
-  autoUpdateCheck: false,
+  autoUpdateCheck: false, // no network use until the user asks for it
 });

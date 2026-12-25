@@ -1,5 +1,6 @@
 /** Everything the pages ask of the app. In a plain browser (npm run dev) a small stand-in answers. */
 import { isTauri, invoke } from "@blueprint/shared/native";
+import type { Lang } from "@blueprint/themes/theme";
 import type { Rect } from "./coords";
 
 export interface CaptureStart { session: number; width: number; height: number }
@@ -23,6 +24,9 @@ export interface Native {
   copy(session: number, rect: Rect, image: Uint8Array | null): Promise<void>;
   /** False when the user closed the save dialog. */
   save(session: number, rect: Rect, image: Uint8Array | null, name: string): Promise<boolean>;
+  /** For the tray menu, which is not part of any page. */
+  setLanguage(lang: Lang): Promise<void>;
+  updateWaiting(waiting: boolean): Promise<void>;
   hotkey(): Promise<HotkeyState>;
   pauseHotkey(): Promise<void>;
   resumeHotkey(): Promise<HotkeyState>;
@@ -72,6 +76,8 @@ const tauri: Native = {
   copy: async (session, rect, image) => invoke("capture_copy", { session, rect, annotated: await sendImage(session, rect, image) }),
   save: async (session, rect, image, name) =>
     invoke("capture_save", { session, rect, annotated: await sendImage(session, rect, image), name }),
+  setLanguage: (lang) => invoke("language_set", { lang }),
+  updateWaiting: (waiting) => invoke("update_waiting", { waiting }),
   hotkey: () => invoke("hotkey_state"),
   pauseHotkey: () => invoke("hotkey_pause"),
   resumeHotkey: () => invoke("hotkey_resume"),

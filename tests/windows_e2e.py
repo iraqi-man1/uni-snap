@@ -5,7 +5,7 @@
 It moves the mouse, types keys, uses the clipboard and changes the display scale, so run it on a test
 machine. It stops UniSnap and deletes UniSnap's own settings. Needs: pip install pillow psutil
 """
-import base64, ctypes, io, os, shutil, subprocess, sys, tempfile, time, traceback
+import base64, ctypes, io, json, os, shutil, subprocess, sys, tempfile, time, traceback
 from ctypes import wintypes as w
 from pathlib import Path
 
@@ -61,6 +61,29 @@ def press(*keys):
         u.keybd_event(k, 0, 0, 0)
     for k in reversed(keys):
         u.keybd_event(k, 0, 2, 0)
+
+
+def click(x, y):
+    u.SetCursorPos(int(x), int(y))
+    time.sleep(0.2)
+    u.mouse_event(2, 0, 0, 0, 0)
+    u.mouse_event(4, 0, 0, 0, 0)
+    time.sleep(0.3)
+
+
+class KeyInput(ctypes.Structure):
+    class Key(ctypes.Structure):
+        _fields_ = [("vk", w.WORD), ("scan", w.WORD), ("flags", w.DWORD), ("time", w.DWORD), ("extra", ctypes.c_void_p), ("pad", ctypes.c_byte * 8)]
+    _fields_ = [("type", w.DWORD), ("ki", Key)]
+
+
+def type_text(text):
+    """Types letters of any language, whatever the keyboard layout is."""
+    for ch in text:
+        for flags in (4, 6):
+            i = KeyInput(1, KeyInput.Key(0, ord(ch), flags, 0, None))
+            assert u.SendInput(1, ctypes.byref(i), ctypes.sizeof(i)) == 1, "SendInput failed"
+        time.sleep(0.02)
 
 
 def drag(a, b):
@@ -247,21 +270,61 @@ def round_trip(app, percent, folder):
         r, g, _ = got.getpixel((450, 310))
         assert r > 200 and g < 90, "the settled middle is not painted"
 
+        # Pixelate and Arabic text, the tools at 223 and 103 px from the right end of the toolbar.
+        app.capture()
+        drag(a, b)
+        tool = lambda offset: click(a[0] + (801 - offset) * dpr, b[1] + 33 * dpr)
+        tool(223)
+        drag((a[0] + 100, a[1] + 100), (a[0] + 499, a[1] + 299))
+        tool(103)
+        click(a[0] + 1200, a[1] + 500)
+        type_text("السلام Uni")
+        press(0x2E)  # Delete belongs to the text: nothing to the right of the caret, nothing lost
+        press(ESC)
+        time.sleep(0.4)
+        shot(f"tools-{percent}")
+        press(ENTER)
+        app.gone()
+        got, want = ImageGrab.grabclipboard().convert("RGB"), before.crop(area).convert("RGB")
+        block = int(18 * dpr + 0.5)
+        for x in range(100, 500, block):
+            for y in range(100, 300, block):
+                cell = got.crop((x, y, min(x + block, 500), min(y + block, 300)))
+                assert len(cell.getcolors()) == 1, f"the block at {x},{y} is not flat"
+        changed = ImageChops.difference(got, want)
+        text = changed.crop((501, 0, *got.size)).getbbox()
+        assert text and text[2] + 501 <= 1203 and text[0] + 501 < 1200 - 60 * dpr, f"Arabic text at {text}"
+        changed.paste((0, 0, 0), (100, 100, 500, 300))
+        changed.paste((0, 0, 0), (text[0] + 501, text[1], text[2] + 501, text[3]))
+        assert changed.getbbox() is None and text[3] - text[1] < 60 * dpr, "something else changed"
+
         app.capture()
         press(ESC)
         app.gone()
-        print(f"ok  {W}x{H} at {percent}% (dpi {monitor_dpi()}): copy, save and cancel are exact, the arrow is in place; overlay opened in {ms:.0f} ms", flush=True)
+        print(f"ok  {W}x{H} at {percent}% (dpi {monitor_dpi()}): copy, save and cancel are exact, arrow, pixelate and Arabic text are in place; overlay opened in {ms:.0f} ms", flush=True)
     finally:
         pattern.kill()
 
 
 shutil.rmtree(CONFIG, ignore_errors=True)
 with App() as app:
-    wait("the shortcut window on first start", app.settings)
+    wait("the settings window on first start", app.settings)
     time.sleep(2)
     shot("first-start")
-    assert (CONFIG / "config.json").exists()
-print("ok  first start shows the shortcut window", flush=True)
+    # Positions in the 620 px wide settings window at 100%, measured in Arabic, then in English.
+    left, top = app.settings()[0][:2]
+    lang = lambda: json.loads((CONFIG / "config.json").read_text("utf-8"))["lang"]
+    assert lang() == "ar"
+    click(left + 179, top + 365)
+    wait("English to be stored", lambda: lang() == "en", 5)
+    click(left + 310, top + 447)  # dark
+    time.sleep(0.6)
+    shot("settings-dark-en")
+    assert sum(ImageGrab.grab().convert("L").getpixel((left + 12, top + 300 + i)) for i in range(5)) < 5 * 60, "not dark"
+    click(left + 135, top + 447)  # light
+    click(left + 179, top + 365)
+    wait("Arabic to be stored", lambda: lang() == "ar", 5)
+print("ok  first start shows the settings; language and theme change", flush=True)
 
 files_before = set(CONFIG.iterdir())
 with App() as app, tempfile.TemporaryDirectory() as tmp:
@@ -294,8 +357,8 @@ assert set(CONFIG.iterdir()) == files_before, "captures must not leave files beh
 
 assert u.RegisterHotKey(None, 1, 3, S), "could not take the hotkey for the test"
 with App() as app:
-    wait("the shortcut window when the hotkey is taken", app.settings)
+    wait("the settings window when the hotkey is taken", app.settings)
     time.sleep(2)
     shot("hotkey-taken")
 u.UnregisterHotKey(None, 1)
-print("ok  a taken hotkey opens the shortcut window", flush=True)
+print("ok  a taken hotkey opens the settings window", flush=True)

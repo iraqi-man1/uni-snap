@@ -1,5 +1,5 @@
-//! The global hotkey and its stored value.
-use snap_core::{is_valid_hotkey, Config};
+//! The stored settings of the native side, and the global hotkey.
+use snap_core::{is_valid_hotkey, Config, Lang};
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 use tauri::{AppHandle, Manager};
@@ -53,6 +53,21 @@ fn register(app: &AppHandle, keys: &str) -> Result<(), String> {
 pub fn register_stored(app: &AppHandle) -> Result<(), String> {
     let keys = app.state::<Settings>().lock().hotkey.clone();
     register(app, &keys)
+}
+
+/// The pages keep their own copy of the language. This one is for the tray menu.
+#[tauri::command]
+pub async fn language_set(app: AppHandle, lang: Lang) -> Result<(), String> {
+    {
+        let settings = app.state::<Settings>();
+        let mut settings = settings.lock();
+        if settings.lang == lang {
+            return Ok(());
+        }
+        settings.lang = lang;
+    }
+    store(&app)?;
+    crate::tray::refresh(&app)
 }
 
 #[derive(serde::Serialize)]
