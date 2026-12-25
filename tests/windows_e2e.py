@@ -5,7 +5,7 @@
 It moves the mouse, types keys, uses the clipboard and changes the display scale, so run it on a test
 machine. It stops UniSnap and deletes UniSnap's own settings. Needs: pip install pillow psutil
 """
-import ctypes, os, shutil, subprocess, sys, tempfile, time
+import base64, ctypes, io, os, shutil, subprocess, sys, tempfile, time, traceback
 from ctypes import wintypes as w
 from pathlib import Path
 
@@ -35,6 +35,15 @@ CONFIG = Path(os.environ["APPDATA"]) / "iq.unitoolapp.snap"
 CTRL, ALT, ENTER, ESC, S = 0x11, 0x12, 0x0D, 0x1B, 0x53
 
 
+def shot(name):
+    """Saves a screenshot, and prints a small copy so it can also be seen from the log alone."""
+    image = ImageGrab.grab().convert("RGB")
+    image.save(OUT / f"{name}.png")
+    small, data = image.resize((800, 800 * image.height // image.width)), io.BytesIO()
+    small.save(data, "JPEG", quality=45)
+    print(f"IMAGE {name} {base64.b64encode(data.getvalue()).decode()}", flush=True)
+
+
 def wait(what, test, seconds=20):
     end = time.perf_counter() + seconds
     while time.perf_counter() < end:
@@ -42,7 +51,7 @@ def wait(what, test, seconds=20):
         if got:
             return got
         time.sleep(0.005)
-    ImageGrab.grab().save(OUT / "failure.png")
+    shot("failure")
     raise AssertionError(f"timed out: {what}")
 
 
@@ -66,7 +75,8 @@ def drag(a, b):
 
 
 def windows(pid):
-    """Visible windows of the app: [(title, (left, top, right, bottom))]."""
+    """Uni Snap's windows on screen: [(title, (left, top, right, bottom))]. Its libraries also keep
+    tiny helper windows without this title, which draw nothing."""
     found = []
 
     @ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
@@ -77,7 +87,7 @@ def windows(pid):
             r, t = w.RECT(), ctypes.create_unicode_buffer(200)
             u.GetWindowRect(h, ctypes.byref(r))
             u.GetWindowTextW(h, t, 200)
-            if r.right > r.left:
+            if r.right > r.left and t.value == "Uni Snap":
                 found.append((t.value, (r.left, r.top, r.right, r.bottom)))
         return True
 
@@ -191,7 +201,7 @@ def round_trip(app, percent, folder):
 
         ms = app.capture()
         drag(a, b)
-        ImageGrab.grab().save(OUT / f"overlay-{percent}.png")
+        shot(f"overlay-{percent}")
         press(ENTER)
         app.gone()
         same(ImageGrab.grabclipboard(), before.crop(area), f"copy at {percent}%")
@@ -201,7 +211,7 @@ def round_trip(app, percent, folder):
         drag((0, 0), (W - 1, H - 1))
         press(CTRL, S)
         time.sleep(2)
-        ImageGrab.grab().save(OUT / f"save-dialog-{percent}.png")
+        shot(f"save-dialog-{percent}")
         target = folder / f"full-{percent}.png"
         press(CTRL, 0x41)
         for ch in str(target):
@@ -223,7 +233,7 @@ def round_trip(app, percent, folder):
         time.sleep(0.2)
         tail, tip = (a[0] + 200, a[1] + 400), (a[0] + 700, a[1] + 400)
         drag(tail, tip)
-        ImageGrab.grab().save(OUT / f"arrow-{percent}.png")
+        shot(f"arrow-{percent}")
         press(ENTER)  # the spring may still be moving: the copy must have the settled shape
         app.gone()
         got, want = ImageGrab.grabclipboard().convert("RGB"), before.crop(area).convert("RGB")
@@ -247,7 +257,7 @@ shutil.rmtree(CONFIG, ignore_errors=True)
 with App() as app:
     wait("the shortcut window on first start", app.settings)
     time.sleep(2)
-    ImageGrab.grab().save(OUT / "first-start.png")
+    shot("first-start")
     assert (CONFIG / "config.json").exists()
 print("ok  first start shows the shortcut window", flush=True)
 
@@ -256,25 +266,32 @@ with App() as app, tempfile.TemporaryDirectory() as tmp:
     time.sleep(4)
     assert not windows(app.p.pid), f"nothing should be visible: {windows(app.p.pid)}"
     print(f"idle CPU before any capture: {app.cpu(10):.2f}% of one core", flush=True)
-    done = []
+    done, failed = [], []
     for percent in (100, 125, 150, 200):
         if percent != 100 and not set_scale(percent):
             print(f"SKIPPED {percent}%: this display does not offer it", flush=True)
             continue
-        round_trip(app, percent, Path(tmp))
-        done.append(percent)
+        try:
+            round_trip(app, percent, Path(tmp))
+            done.append(percent)
+        except Exception:
+            traceback.print_exc()
+            failed.append(percent)
+            for _ in range(3):  # close a dialog or a capture that is still open
+                press(ESC)
+                time.sleep(0.5)
     set_scale(100)
     time.sleep(3)
     idle = app.cpu(10)
     print(f"idle CPU after captures: {idle:.2f}% of one core", flush=True)
     assert idle < 1, "not idle in the tray"
-    assert done, "no scale was tested"
+    assert done and not failed, f"passed at {done}, failed at {failed}"
 assert set(CONFIG.iterdir()) == files_before, "captures must not leave files behind"
 
 assert u.RegisterHotKey(None, 1, 3, S), "could not take the hotkey for the test"
 with App() as app:
     wait("the shortcut window when the hotkey is taken", app.settings)
     time.sleep(2)
-    ImageGrab.grab().save(OUT / "hotkey-taken.png")
+    shot("hotkey-taken")
 u.UnregisterHotKey(None, 1)
 print("ok  a taken hotkey opens the shortcut window", flush=True)
