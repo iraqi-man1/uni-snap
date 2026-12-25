@@ -1,0 +1,37 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true,
+    "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "noEmit": true,
+    "types": ["vite/client", "node"],
+    "paths": {
+      "@blueprint/design": ["./kit/DESIGN-SYSTEM/index.ts", "../DESIGN-SYSTEM/index.ts"],
+      "@blueprint/design/*": ["./kit/DESIGN-SYSTEM/*", "../DESIGN-SYSTEM/*"],
+      "@blueprint/ui": ["./kit/UI-COMPONENTS/index.ts", "../UI-COMPONENTS/index.ts"],
+      "@blueprint/ui/*": ["./kit/UI-COMPONENTS/*", "../UI-COMPONENTS/*"],
+      "@blueprint/nav": ["./kit/NAVIGATION/index.ts", "../NAVIGATION/index.ts"],
+      "@blueprint/nav/*": ["./kit/NAVIGATION/*", "../NAVIGATION/*"],
+      "@blueprint/motion": ["./kit/MOTION/index.ts", "../MOTION/index.ts"],
+      "@blueprint/motion/*": ["./kit/MOTION/*", "../MOTION/*"],
+      "@blueprint/themes": ["./kit/THEMES/index.ts", "../THEMES/index.ts"],
+      "@blueprint/themes/*": ["./kit/THEMES/*", "../THEMES/*"],
+      "@blueprint/settings": ["./kit/SETTINGS/index.ts", "../SETTINGS/index.ts"],
+      "@blueprint/settings/*": ["./kit/SETTINGS/*", "../SETTINGS/*"],
+      "@blueprint/shared": ["./kit/SHARED-SYSTEMS/index.ts", "../SHARED-SYSTEMS/index.ts"],
+      "@blueprint/shared/*": ["./kit/SHARED-SYSTEMS/*", "../SHARED-SYSTEMS/*"],
+      "@blueprint/updater": ["./kit/GITHUB-UPDATER/index.ts", "../GITHUB-UPDATER/index.ts"],
+      "@blueprint/updater/*": ["./kit/GITHUB-UPDATER/*", "../GITHUB-UPDATER/*"]
+    }
+  },
+  "include": ["src"]
+}

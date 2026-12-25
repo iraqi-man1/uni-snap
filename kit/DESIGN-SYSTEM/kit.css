@@ -1,0 +1,24 @@
+/*
+ * One entry point for an app's stylesheet. In your app's index.css:
+ *
+ *   @import "tailwindcss";
+ *   @import "@blueprint/design/kit.css";
+ *   @source "../src";           (your own components)
+ *
+ * The @source below makes Tailwind generate the classes used inside the kit itself.
+ */
+@import "./fonts.css";
+@import "./tokens.css";
+@import "../MOTION/motion.css";
+@import "../UI-COMPONENTS/components.css";
+@source "..";
+
+/* Scrollbars inside the dark navigation bars (white, low contrast). */
+.bar-scroll { scrollbar-color: rgb(255 255 255 / .14) transparent; }
+.bar-scroll::-webkit-scrollbar-thumb { background: rgb(255 255 255 / .14); background-clip: content-box; }
+.bar-scroll::-webkit-scrollbar-thumb:hover { background: rgb(255 255 255 / .26); background-clip: content-box; }
+
+/* Print: the page sheet loses its shadow and border on paper. */
+@media print {
+  .print-area { box-shadow: none !important; border: 0 !important; }
+}

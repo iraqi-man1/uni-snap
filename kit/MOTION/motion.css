@@ -1,0 +1,127 @@
+/*
+ * Motion system. Every animation in the Uni family is one of these named keyframes or utilities.
+ * Use the class names; do not write new keyframes in an app unless they belong to a new kind of motion.
+ * Easing tokens live in DESIGN-SYSTEM/tokens.css: --ease-out (default), --ease-spring (overshoot).
+ */
+
+/* Page and content entrances */
+.u-page { animation: u-fade 200ms var(--ease-out) both; }
+.u-stagger > * { animation: u-fade-up 320ms var(--ease-out) both; }
+.u-stagger > *:nth-child(2) { animation-delay: 30ms } .u-stagger > *:nth-child(3) { animation-delay: 60ms }
+.u-stagger > *:nth-child(4) { animation-delay: 90ms } .u-stagger > *:nth-child(5) { animation-delay: 120ms }
+.u-stagger > *:nth-child(6) { animation-delay: 150ms } .u-stagger > *:nth-child(7) { animation-delay: 180ms }
+.u-stagger > *:nth-child(8) { animation-delay: 210ms } .u-stagger > *:nth-child(9) { animation-delay: 240ms }
+.u-stagger > *:nth-child(10) { animation-delay: 270ms } .u-stagger > *:nth-child(n+11) { animation-delay: 300ms }
+.u-rise { animation: u-rise 320ms var(--ease-spring) both; }
+
+/* Interaction */
+.u-press { transition: background-color 150ms, color 150ms, border-color 150ms, box-shadow 150ms, transform 120ms var(--ease-out); }
+.u-press:active:not(:disabled) { transform: scale(0.97); }
+.u-lift { transition: transform 180ms var(--ease-out), box-shadow 180ms var(--ease-out), border-color 180ms; }
+.u-lift:hover { transform: translateY(-2px); box-shadow: 0 8px 22px -10px rgb(16 24 40 / .22), 0 2px 6px -2px rgb(16 24 40 / .08); }
+.u-pop { animation: u-pop 380ms var(--ease-spring) both; }
+.u-pop-in { animation: u-pop-in 160ms var(--ease-out) both; }
+.u-menu { animation: u-menu 170ms var(--ease-out) both; }
+.u-menu > * { animation: u-fade 160ms var(--ease-out) both; }
+.u-menu > *:nth-child(2) { animation-delay: 20ms } .u-menu > *:nth-child(3) { animation-delay: 40ms } .u-menu > *:nth-child(4) { animation-delay: 60ms }
+.u-menu > *:nth-child(5) { animation-delay: 80ms } .u-menu > *:nth-child(n+6) { animation-delay: 100ms }
+.u-badge-pulse { animation: u-badge-pop 620ms var(--ease-spring); }
+.u-pulse { animation: u-pulse 1.1s var(--ease-out) 2; }
+.u-float { animation: u-float 3.2s ease-in-out infinite; }
+.u-nav-label { animation: u-fade 240ms var(--ease-out) both; }
+.u-jiggle { animation: u-jiggle 260ms ease-in-out infinite alternate; }
+.u-jiggle:nth-child(even) { animation-delay: -130ms; animation-direction: alternate-reverse; }
+.u-spin { animation: u-spin 900ms linear infinite; }
+
+/* Drawing and growing */
+.u-grow-y { transform-origin: bottom; animation: u-grow-y 680ms var(--ease-out) both; }
+.u-grow-x { transform-origin: left; animation: u-grow-x 680ms var(--ease-out) both; }
+:root[dir="rtl"] .u-grow-x { transform-origin: right; }
+.u-draw { stroke-dasharray: 60; stroke-dashoffset: 60; animation: u-draw 600ms var(--ease-out) 150ms forwards; }
+.u-burst { animation: u-burst 700ms var(--ease-out) both; }
+.u-ring { animation: u-ring 900ms var(--ease-out) both; }
+
+/* Toasts, progress, loading */
+.u-toast-in { animation: u-toast-in 260ms var(--ease-out) both; }
+.u-toast-out { animation: u-toast-out 200ms ease-in both; }
+.u-skel { position: relative; overflow: hidden; background: var(--surface-2); border-radius: var(--radius-md); }
+.u-skel::after { content: ""; position: absolute; inset: 0; transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--surface) 70%, transparent), transparent); animation: u-sheen 1.3s infinite; }
+.u-shimmer::after { content: ""; display: block; width: 40%; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #c8963a, #f1cf7b, #c8963a); animation: u-shimmer 1.1s ease-in-out infinite; }
+:root[dir="rtl"] .u-shimmer::after { animation-direction: reverse; }
+
+/* Dialogs */
+dialog[open] { animation: u-scale-in 220ms var(--ease-out); }
+
+/* Navigation: moving the bar uses View Transitions (see NAVIGATION/moveNavigation) */
+.nav-auto { transition: transform 280ms var(--ease-out), opacity 200ms; }
+::view-transition-old(main), ::view-transition-new(main) { animation: none; mix-blend-mode: normal; height: 100%; width: 100%; object-fit: none; object-position: top; }
+::view-transition-old(main) { display: none; }
+::view-transition-old(nav-top) { animation: vt-out-top 300ms var(--ease-out) both; }
+::view-transition-new(nav-top) { animation: vt-in-top 320ms var(--ease-out) both; }
+::view-transition-old(nav-bottom) { animation: vt-out-bottom 300ms var(--ease-out) both; }
+::view-transition-new(nav-bottom) { animation: vt-in-bottom 320ms var(--ease-out) both; }
+::view-transition-old(nav-left) { animation: vt-out-left 300ms var(--ease-out) both; }
+::view-transition-new(nav-left) { animation: vt-in-left 320ms var(--ease-out) both; }
+::view-transition-old(nav-right) { animation: vt-out-right 300ms var(--ease-out) both; }
+::view-transition-new(nav-right) { animation: vt-in-right 320ms var(--ease-out) both; }
+
+/* Theme switch: one crossfade of the whole window (THEMES/theme.ts applyVisualPrefs) */
+html.vt-theme::view-transition-group(*) { animation: none; }
+html.vt-theme::view-transition-old(*) { display: block; animation: vt-theme-out 220ms ease both; }
+html.vt-theme::view-transition-new(*) { animation: vt-theme-in 220ms ease both; }
+
+/* Long-press ring (arranging navigation items) */
+.press-ring { background: conic-gradient(var(--accent-on-dark) calc(var(--p, 0) * 1turn), transparent 0); -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 2px)); mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 2px)); }
+
+/* Keyframes */
+@keyframes u-fade { from { opacity: 0 } to { opacity: 1 } }
+@keyframes u-fade-up { from { opacity: 0; transform: translateY(8px) } to { opacity: 1; transform: none } }
+@keyframes u-scale-in { from { opacity: 0; transform: translateY(6px) scale(.97) } to { opacity: 1; transform: none } }
+@keyframes u-pop { 0% { transform: scale(.4); opacity: 0 } 70% { transform: scale(1.12); opacity: 1 } 100% { transform: scale(1) } }
+@keyframes u-pop-in { from { opacity: 0; transform: translateY(-4px) scale(.98) } to { opacity: 1; transform: none } }
+@keyframes u-menu { from { opacity: 0; transform: scale(.86) } to { opacity: 1; transform: none } }
+@keyframes u-rise { from { opacity: 0; transform: translateY(24px) } to { opacity: 1; transform: none } }
+@keyframes u-grow-y { from { transform: scaleY(0) } to { transform: scaleY(1) } }
+@keyframes u-grow-x { from { transform: scaleX(0) } to { transform: scaleX(1) } }
+@keyframes u-draw { to { stroke-dashoffset: 0 } }
+@keyframes u-burst { 0% { transform: scale(.6); opacity: .9 } 100% { transform: scale(1.8); opacity: 0 } }
+@keyframes u-ring { 0% { transform: scale(.5); opacity: 0 } 60% { opacity: 1 } 100% { transform: scale(1); opacity: 1 } }
+@keyframes u-pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent) } 100% { box-shadow: 0 0 0 12px transparent } }
+@keyframes u-float { 0%, 100% { transform: translateY(-4px) } 50% { transform: translateY(4px) } }
+@keyframes u-jiggle { from { transform: rotate(-1.4deg) } to { transform: rotate(1.4deg) } }
+@keyframes u-toast-in { from { opacity: 0; transform: translateY(12px) } to { opacity: 1; transform: none } }
+@keyframes u-toast-out { from { opacity: 1; transform: none } to { opacity: 0; transform: translateX(var(--toast-out, 40px)) } }
+@keyframes u-sheen { to { transform: translateX(100%) } }
+@keyframes u-spin { to { transform: rotate(360deg) } }
+@keyframes u-shimmer { from { transform: translateX(-110%) } to { transform: translateX(260%) } }
+@keyframes u-badge-pop { 0% { transform: scale(.4) } 55% { transform: scale(1.25) } 100% { transform: scale(1) } }
+@keyframes u-scan { to { top: 100% } }
+@keyframes vt-out-top { to { transform: translateY(-100%); opacity: 0 } }
+@keyframes vt-in-top { from { transform: translateY(-100%); opacity: 0 } }
+@keyframes vt-out-bottom { to { transform: translateY(120%); opacity: 0 } }
+@keyframes vt-in-bottom { from { transform: translateY(120%); opacity: 0 } }
+@keyframes vt-out-left { to { transform: translateX(-100%); opacity: 0 } }
+@keyframes vt-in-left { from { transform: translateX(-100%); opacity: 0 } }
+@keyframes vt-out-right { to { transform: translateX(100%); opacity: 0 } }
+@keyframes vt-in-right { from { transform: translateX(100%); opacity: 0 } }
+@keyframes vt-theme-out { to { opacity: 0 } }
+@keyframes vt-theme-in { from { opacity: 0 } }
+
+/* Reduced motion: the OS setting, or the app's "reduce" choice (data-motion on <html>) */
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="full"]) *, :root:not([data-motion="full"]) *::before, :root:not([data-motion="full"]) *::after {
+    transition-duration: .01ms !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important;
+  }
+}
+:root[data-motion="reduce"] *, :root[data-motion="reduce"] *::before, :root[data-motion="reduce"] *::after {
+  transition-duration: .01ms !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important;
+}
+
+/* Scan window: a light bar sweeps the page, and the sheet nudges in while scanning. */
+.u-scanbar { top: -2.5rem; background: linear-gradient(180deg, transparent, color-mix(in oklab, var(--accent) 22%, transparent) 70%, var(--accent) 96%, transparent); animation: u-scan 1.4s var(--ease-out) infinite; }
+@keyframes u-scan { to { top: 100%; } }
+.u-sheet { animation: u-sheet 2.6s var(--ease-out) infinite; }
+@keyframes u-sheet { 0%, 15% { transform: translateY(0); } 55%, 70% { transform: translateY(10px); } 100% { transform: translateY(0); } }
+@media (prefers-reduced-motion: reduce) { .u-scanbar, .u-sheet { animation: none; } }
+@keyframes u-progress { 0% { transform: translateX(-100%) } 100% { transform: translateX(250%) } }

@@ -1,0 +1,258 @@
+"""Drives the real UniSnap.exe on a Windows desktop and compares its output with the screen, pixel by pixel.
+
+    python tests/windows_e2e.py path\\to\\uni-snap.exe output_folder
+
+It moves the mouse, types keys, uses the clipboard and changes the display scale, so run it on a test
+machine. It stops UniSnap and deletes UniSnap's own settings. Needs: pip install pillow psutil
+"""
+import ctypes, os, shutil, subprocess, sys, tempfile, time
+from ctypes import wintypes as w
+from pathlib import Path
+
+import psutil
+from PIL import Image, ImageChops, ImageGrab
+
+u = ctypes.WinDLL("user32", use_last_error=True)
+u.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))  # per monitor v2: real pixels everywhere
+
+if sys.argv[1] == "--pattern":  # child process: a full-screen window in which every pixel differs
+    import tkinter as tk
+    from PIL import ImageTk
+    root = tk.Tk()
+    W, H = u.GetSystemMetrics(0), u.GetSystemMetrics(1)
+    img = Image.new("RGB", (W, H))
+    img.putdata([(x & 255, y & 255, (x >> 8) << 4 | y >> 8) for y in range(H) for x in range(W)])
+    root.overrideredirect(True)
+    root.geometry(f"{W}x{H}+0+0")
+    photo = ImageTk.PhotoImage(img)
+    tk.Label(root, image=photo, bd=0, highlightthickness=0).place(x=0, y=0)
+    root.mainloop()
+    sys.exit()
+
+EXE, OUT = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
+OUT.mkdir(parents=True, exist_ok=True)
+CONFIG = Path(os.environ["APPDATA"]) / "iq.unitoolapp.snap"
+CTRL, ALT, ENTER, ESC, S = 0x11, 0x12, 0x0D, 0x1B, 0x53
+
+
+def wait(what, test, seconds=20):
+    end = time.perf_counter() + seconds
+    while time.perf_counter() < end:
+        got = test()
+        if got:
+            return got
+        time.sleep(0.005)
+    ImageGrab.grab().save(OUT / "failure.png")
+    raise AssertionError(f"timed out: {what}")
+
+
+def press(*keys):
+    for k in keys:
+        u.keybd_event(k, 0, 0, 0)
+    for k in reversed(keys):
+        u.keybd_event(k, 0, 2, 0)
+
+
+def drag(a, b):
+    u.SetCursorPos(*a)
+    time.sleep(0.1)
+    u.mouse_event(2, 0, 0, 0, 0)
+    for i in range(1, 11):
+        u.SetCursorPos(*(a[n] + (b[n] - a[n]) * i // 10 for n in (0, 1)))
+        time.sleep(0.02)
+    time.sleep(0.1)
+    u.mouse_event(4, 0, 0, 0, 0)
+    time.sleep(0.2)
+
+
+def windows(pid):
+    """Visible windows of the app: [(title, (left, top, right, bottom))]."""
+    found = []
+
+    @ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
+    def each(h, _):
+        owner = w.DWORD()
+        u.GetWindowThreadProcessId(h, ctypes.byref(owner))
+        if owner.value == pid and u.IsWindowVisible(h):
+            r, t = w.RECT(), ctypes.create_unicode_buffer(200)
+            u.GetWindowRect(h, ctypes.byref(r))
+            u.GetWindowTextW(h, t, 200)
+            if r.right > r.left:
+                found.append((t.value, (r.left, r.top, r.right, r.bottom)))
+        return True
+
+    u.EnumWindows(each, 0)
+    return found
+
+
+def screen():
+    return u.GetSystemMetrics(0), u.GetSystemMetrics(1)
+
+
+class App:
+    def __enter__(self):
+        self.p = subprocess.Popen([str(EXE)])
+        return self
+
+    def __exit__(self, *_):
+        for c in psutil.Process(self.p.pid).children(recursive=True):
+            c.kill()
+        self.p.kill()
+        self.p.wait()
+
+    def overlay(self):
+        return any(r == (0, 0, *screen()) for _, r in windows(self.p.pid))
+
+    def settings(self):
+        return [r for t, r in windows(self.p.pid) if t == "Uni Snap" and r != (0, 0, *screen())]
+
+    def capture(self):
+        t = time.perf_counter()
+        press(CTRL, ALT, S)
+        wait("overlay to appear", self.overlay)
+        ms = (time.perf_counter() - t) * 1000
+        time.sleep(0.5)
+        return ms
+
+    def gone(self):
+        wait("overlay to hide", lambda: not self.overlay(), 5)
+
+    def cpu(self, seconds):
+        root = psutil.Process(self.p.pid)
+        def used():
+            return sum(sum(p.cpu_times()[:2]) for p in [root, *root.children(recursive=True)])
+        a = used()
+        time.sleep(seconds)
+        return (used() - a) / seconds * 100
+
+
+def same(got, want, what):
+    got, want = got.convert("RGB"), want.convert("RGB")
+    assert got.size == want.size, f"{what}: size {got.size}, expected {want.size}"
+    box = ImageChops.difference(got, want).getbbox()
+    if box:
+        got.save(OUT / "got.png"), want.save(OUT / "want.png")
+    assert box is None, f"{what}: pixels differ in {box}"
+
+
+class Header(ctypes.Structure):
+    _fields_ = [("type", ctypes.c_int), ("size", w.UINT), ("adapter", ctypes.c_int64), ("id", w.UINT)]
+
+
+def set_scale(percent):
+    """Changes the primary display's scale the way Windows Settings does (an undocumented call)."""
+    steps = [100, 125, 150, 175, 200, 225, 250, 300, 350]
+
+    class Get(ctypes.Structure):
+        _pack_ = 4
+        _fields_ = [("type", ctypes.c_int), ("size", w.UINT), ("adapter", ctypes.c_int64), ("id", w.UINT),
+                    ("min", ctypes.c_int), ("cur", ctypes.c_int), ("max", ctypes.c_int)]
+
+    class Set(ctypes.Structure):
+        _pack_ = 4
+        _fields_ = Get._fields_[:4] + [("rel", ctypes.c_int)]
+
+    paths, modes = w.UINT(), w.UINT()
+    u.GetDisplayConfigBufferSizes(2, ctypes.byref(paths), ctypes.byref(modes))
+    pbuf, mbuf = (ctypes.c_byte * (72 * paths.value))(), (ctypes.c_byte * (64 * modes.value))()
+    if u.QueryDisplayConfig(2, ctypes.byref(paths), pbuf, ctypes.byref(modes), mbuf, None):
+        return False
+    adapter = int.from_bytes(bytes(pbuf[:8]), "little", signed=True)
+    source = int.from_bytes(bytes(pbuf[8:12]), "little")
+    g = Get(-3, ctypes.sizeof(Get), adapter, source)
+    if u.DisplayConfigGetDeviceInfo(ctypes.byref(g)):
+        return False
+    rel = steps.index(percent) + g.min
+    if not g.min <= rel <= g.max:
+        return False
+    s = Set(-4, ctypes.sizeof(Set), adapter, source, rel)
+    if u.DisplayConfigSetDeviceInfo(ctypes.byref(s)):
+        return False
+    time.sleep(2)
+    return u.GetDpiForSystem() is not None and monitor_dpi() == percent * 96 // 100
+
+
+def monitor_dpi():
+    x, y = w.UINT(), w.UINT()
+    u.MonitorFromPoint.restype = ctypes.c_void_p
+    m = u.MonitorFromPoint(w.POINT(0, 0), 1)
+    ctypes.windll.shcore.GetDpiForMonitor(ctypes.c_void_p(m), 0, ctypes.byref(x), ctypes.byref(y))
+    return x.value
+
+
+def round_trip(app, percent, folder):
+    pattern = subprocess.Popen([sys.executable, __file__, "--pattern"])
+    try:
+        wait("pattern", lambda: ImageGrab.grab().getpixel((300, 200)) == (44, 200, 16))
+        before = ImageGrab.grab()
+        W, H = screen()
+        a, b = (103, 57), (W - 211, H - 173)
+        area = (a[0], a[1], b[0] + 1, b[1] + 1)
+
+        ms = app.capture()
+        drag(a, b)
+        ImageGrab.grab().save(OUT / f"overlay-{percent}.png")
+        press(ENTER)
+        app.gone()
+        same(ImageGrab.grabclipboard(), before.crop(area), f"copy at {percent}%")
+        same(ImageGrab.grab(), before, f"screen after copy at {percent}%")
+
+        app.capture()
+        drag((0, 0), (W - 1, H - 1))
+        press(CTRL, S)
+        time.sleep(2)
+        ImageGrab.grab().save(OUT / f"save-dialog-{percent}.png")
+        target = folder / f"full-{percent}.png"
+        press(CTRL, 0x41)
+        for ch in str(target):
+            vk = u.VkKeyScanW(ord(ch))
+            press(*([0x10] if vk >> 8 & 1 else []), vk & 255)
+        press(ENTER)
+        wait("saved file", target.exists)
+        app.gone()
+        time.sleep(0.3)
+        same(Image.open(target), before, f"save at {percent}%")
+
+        app.capture()
+        press(ESC)
+        app.gone()
+        print(f"ok  {W}x{H} at {percent}% (dpi {monitor_dpi()}): copy, save and cancel are exact; overlay opened in {ms:.0f} ms", flush=True)
+    finally:
+        pattern.kill()
+
+
+shutil.rmtree(CONFIG, ignore_errors=True)
+with App() as app:
+    wait("the shortcut window on first start", app.settings)
+    time.sleep(2)
+    ImageGrab.grab().save(OUT / "first-start.png")
+    assert (CONFIG / "config.json").exists()
+print("ok  first start shows the shortcut window", flush=True)
+
+files_before = set(CONFIG.iterdir())
+with App() as app, tempfile.TemporaryDirectory() as tmp:
+    time.sleep(4)
+    assert not windows(app.p.pid), f"nothing should be visible: {windows(app.p.pid)}"
+    print(f"idle CPU before any capture: {app.cpu(10):.2f}% of one core", flush=True)
+    done = []
+    for percent in (100, 125, 150, 200):
+        if percent != 100 and not set_scale(percent):
+            print(f"SKIPPED {percent}%: this display does not offer it", flush=True)
+            continue
+        round_trip(app, percent, Path(tmp))
+        done.append(percent)
+    set_scale(100)
+    time.sleep(3)
+    idle = app.cpu(10)
+    print(f"idle CPU after captures: {idle:.2f}% of one core", flush=True)
+    assert idle < 1, "not idle in the tray"
+    assert done, "no scale was tested"
+assert set(CONFIG.iterdir()) == files_before, "captures must not leave files behind"
+
+assert u.RegisterHotKey(None, 1, 3, S), "could not take the hotkey for the test"
+with App() as app:
+    wait("the shortcut window when the hotkey is taken", app.settings)
+    time.sleep(2)
+    ImageGrab.grab().save(OUT / "hotkey-taken.png")
+u.UnregisterHotKey(None, 1)
+print("ok  a taken hotkey opens the shortcut window", flush=True)

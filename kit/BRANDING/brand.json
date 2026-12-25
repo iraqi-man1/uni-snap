@@ -1,0 +1,8 @@
+{
+  "name": "My App",
+  "tagline": "Short description",
+  "taglineAr": "وصف قصير",
+  "mark": "BRANDING/app-mark.svg",
+  "bg": ["#06140d", "#12321f"],
+  "accent": "#f0c674"
+}

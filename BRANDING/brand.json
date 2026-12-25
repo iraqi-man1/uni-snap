@@ -1,0 +1,8 @@
+{
+  "name": "Uni Snap",
+  "tagline": "Capture part of the screen and annotate it",
+  "taglineAr": "التقط جزءاً من الشاشة وأضف ملاحظاتك",
+  "mark": "BRANDING/app-mark.svg",
+  "bg": ["#06140d", "#12321f"],
+  "accent": "#f0c674"
+}

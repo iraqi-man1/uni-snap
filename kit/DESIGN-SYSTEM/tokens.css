@@ -1,0 +1,107 @@
+/*
+ * Ali App Blueprint: design tokens.
+ * Source: UniArchive src/index.css (sections 2 and base). Accent colours are NOT here:
+ * they are generated from THEMES/theme.ts so every app shares one list.
+ * Everything is a CSS variable, so themes switch by changing data-* attributes on <html>.
+ */
+
+:root {
+  --bg: #eef0f3; --surface: #fff; --surface-2: #f4f5f7; --border: #dfe2e7; --border-strong: #c3c8d1;
+  --fg: #171b22; --muted: #5d6573;
+  --danger: #b42318; --danger-soft: #fdecea; --warning: #9a5b0b; --warning-soft: #fdf1df;
+  --success: #23764b; --success-soft: #e3f3ea;
+  --sidebar: #161b24; --sidebar-2: #1f2530; --sidebar-fg: #c8ceda; --sidebar-muted: #7c8596; --sidebar-strong: #fff; --canvas: #dde1e7;
+  /* Default accent (green). Overwritten at runtime by THEMES/theme.ts for the chosen accent. */
+  --accent: #2e7d57; --accent-hover: #276b4a; --accent-strong: #1f5a3d; --accent-soft: #e3f1e9;
+  --accent-fg: #fff; --accent-on-dark: #7fd0a4; --ring: #2e7d57;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1); --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+  --scroll-thumb: #c3c8d1; --scroll-thumb-hover: #9aa1ad;
+  --row-py: 10px;
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --bg: #11141a; --surface: #181c23; --surface-2: #1f242d; --border: #2a303b; --border-strong: #3d4552;
+  --fg: #e6e9ef; --muted: #98a1b0; --danger: #f2877d; --danger-soft: #3a1b19; --warning: #f0b45a; --warning-soft: #36270f;
+  --success: #79cf9e; --success-soft: #15301f; --sidebar: #0c0f14; --sidebar-2: #161a21; --canvas: #0a0c10;
+  --accent: #6cc596; --accent-hover: #84d3a9; --accent-strong: #a3e0bf; --accent-soft: #173226; --accent-fg: #0b1d13; --ring: #6cc596;
+  --scroll-thumb: #3a414d; --scroll-thumb-hover: #545d6b;
+  color-scheme: dark;
+}
+
+:root[data-navtone="light"] { --sidebar: #f3f4f6; --sidebar-2: #e3e6eb; --sidebar-fg: #374151; --sidebar-muted: #6b7280; --sidebar-strong: #111827; --accent-on-dark: var(--accent); }
+:root[data-theme="dark"][data-navtone="light"] { --sidebar: #1c212a; --sidebar-2: #262c37; --sidebar-fg: #c8ceda; --sidebar-muted: #8a93a3; --sidebar-strong: #fff; }
+:root[data-navtone="accent"] {
+  --sidebar: color-mix(in srgb, var(--accent) 78%, #000); --sidebar-2: color-mix(in srgb, var(--accent) 62%, #000);
+  --sidebar-fg: #e9eef0; --sidebar-muted: color-mix(in srgb, #fff 62%, var(--accent)); --accent-on-dark: #fff;
+}
+
+/* Density */
+:root[data-density="medium"] { --row-py: 7px; }
+:root[data-density="compact"] { --row-py: 4px; }
+.row-y { padding-top: var(--row-py); padding-bottom: var(--row-py); }
+
+/* Page backgrounds (applied to <main data-kit-main> or any element with the class) */
+:root[data-backdrop="paper"] .kit-page-bg { background-image: repeating-linear-gradient(to bottom, transparent 0 6px, color-mix(in srgb, var(--accent) 18%, transparent) 6px 7px); }
+:root[data-backdrop="dots"] .kit-page-bg { background-image: radial-gradient(color-mix(in srgb, var(--fg) 25%, transparent) 1px, transparent 1.3px); background-size: 6px 6px; }
+:root[data-backdrop="gradient"] .kit-page-bg { background-image: radial-gradient(circle at 85% 0%, color-mix(in srgb, var(--accent) 35%, transparent), transparent 70%); background-attachment: local; }
+:root[dir="rtl"][data-backdrop="gradient"] .kit-page-bg { background-image: radial-gradient(circle at 15% 0%, color-mix(in srgb, var(--accent) 35%, transparent), transparent 70%); }
+
+/* Theme-independent base */
+@theme inline {
+  --color-bg: var(--bg); --color-surface: var(--surface); --color-surface-2: var(--surface-2);
+  --color-border: var(--border); --color-border-strong: var(--border-strong); --color-fg: var(--fg); --color-muted: var(--muted);
+  --color-accent: var(--accent); --color-accent-hover: var(--accent-hover); --color-accent-strong: var(--accent-strong);
+  --color-accent-soft: var(--accent-soft); --color-accent-fg: var(--accent-fg); --color-accent-on-dark: var(--accent-on-dark); --color-ring: var(--ring);
+  --color-danger: var(--danger); --color-danger-soft: var(--danger-soft); --color-warning: var(--warning); --color-warning-soft: var(--warning-soft);
+  --color-success: var(--success); --color-success-soft: var(--success-soft);
+  --color-sidebar: var(--sidebar); --color-sidebar-2: var(--sidebar-2); --color-sidebar-fg: var(--sidebar-fg);
+  --color-sidebar-muted: var(--sidebar-muted); --color-sidebar-strong: var(--sidebar-strong); --color-canvas: var(--canvas);
+  --font-display: "Noto Kufi Arabic", "IBM Plex Sans Arabic", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "IBM Plex Sans Arabic", ui-sans-serif, system-ui, sans-serif;
+  --radius-sm: .25rem; --radius-md: .375rem; --radius-lg: .5rem; --radius-xl: .625rem; --radius-2xl: .75rem;
+}
+
+html, body, #root { height: 100%; }
+html { overflow: hidden; }
+body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--font-sans); font-size: 13.5px; -webkit-font-smoothing: antialiased; }
+.tabular { font-variant-numeric: tabular-nums; }
+.font-display { font-family: var(--font-display); letter-spacing: 0; }
+::selection { background: color-mix(in srgb, var(--accent) 25%, transparent); }
+*:focus-visible { outline-color: var(--ring); }
+button, [role="button"], header, nav, aside, label, .chrome, kbd, th { user-select: none; -webkit-user-select: none; }
+button { cursor: pointer; }
+input, textarea { font: inherit; }
+img, svg { -webkit-user-drag: none; }
+
+/* Mixed-language strings use dir="auto"; keep them aligned with the UI direction. */
+:root[dir="rtl"] :not(input, textarea)[dir="auto"] { text-align: right; }
+:root[dir="ltr"] :not(input, textarea)[dir="auto"] { text-align: left; }
+
+/* Scrollbars */
+* { scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--scroll-thumb); border-radius: 999px; border: 3px solid transparent; background-clip: content-box; }
+::-webkit-scrollbar-thumb:hover { background: var(--scroll-thumb-hover); background-clip: content-box; }
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+
+/* Native control reset: nothing default may show */
+input[type="number"]::-webkit-inner-spin-button, input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
+input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; }
+
+kbd, .kbd {
+  display: inline-flex; align-items: center; justify-content: center; min-width: 1.6em; height: 1.55em; padding: 0 .4em;
+  border: 1px solid var(--border-strong); border-bottom-width: 2px; border-radius: 4px; background: var(--surface);
+  font: 600 10.5px/1 var(--font-sans); color: var(--muted); direction: ltr;
+}
+
+dialog { padding: 0; color: var(--fg); }
+
+/* Print: only the page content, without navigation */
+@media print {
+  html, body, #root { height: auto; overflow: visible; background: #fff; }
+  .no-print { display: none !important; }
+}

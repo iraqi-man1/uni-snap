@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="ar" dir="rtl" data-theme="light" data-accent="green" data-navtone="dark">
+<head><meta charset="UTF-8" /><title>spec-nav</title>
+<script>
+  // Written before any module loads, so the stores read the chosen position and size on start-up.
+  (function () {
+    var q = new URLSearchParams(location.search);
+    var pos = q.get("pos") || "top", size = q.get("size") || "full";
+    localStorage.setItem("myapp.nav", JSON.stringify({ layout: 2, position: pos, size: size, width: 240, order: [], hidden: [], pinLast: true, hintSeen: true }));
+  })();
+</script></head>
+<body><div id="root"></div><script type="module" src="/src/spec-nav-main.tsx"></script></body>
+</html>

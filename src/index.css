@@ -1,0 +1,12 @@
+/* Order matters: Tailwind first, then the kit (tokens, motion, component styles). */
+@import "tailwindcss";
+@import "../kit/DESIGN-SYSTEM/kit.css";
+@source "../src";
+
+/* The overlay window is see-through until its frozen image is drawn. */
+:root[data-view="overlay"], :root[data-view="overlay"] body { background: transparent; }
+:root[data-view="overlay"] body { overflow: hidden; user-select: none; -webkit-user-select: none; }
+
+/* Drawn over any screenshot, so these two do not follow the light or dark theme. */
+.snap-dim { position: absolute; background: rgb(0 0 0 / .45); pointer-events: none; }
+.snap-frame { position: absolute; pointer-events: none; outline: 1px solid var(--accent-on-dark); box-shadow: 0 0 0 2px rgb(0 0 0 / .35); }
