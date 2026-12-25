@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.13.0
+- Copy the text in an image (O), read on this computer without the internet. Arabic needs the Arabic language installed in Windows.
+- Long captures (L): Uni Snap scrolls the page and joins it into one image.
+- Copying no longer fails when another program is using the clipboard at that moment.
+
 ## v0.12.0
 - Guides: press G to collect captures into a guide. Step numbers continue from one capture to the next.
 - In the guide window, give every step a title, a note and a link, change the order, or edit a capture again.

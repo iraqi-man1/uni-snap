@@ -8,6 +8,7 @@ use snap_core::layout::{self, GuidePart, GUIDE_LEAST, GUIDE_SIZE};
 use snap_core::objects::Area;
 use snap_core::pdf::{self, Piece};
 use snap_core::strings::Strings;
+use snap_core::text::{direction_of, Dir};
 use snap_core::{html, Frame, Lang, Point, Rect};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -455,9 +456,12 @@ impl GuideWindow {
                         c.round_border(a, 8.0 * s, if on { colors.accent } else { colors.border }, if on { 2.0 * s } else { s })?;
                         let inner = Area::new(a.x + 8.0 * s, a.y + 8.0 * s, a.w - 16.0 * s, a.h - 42.0 * s);
                         c.draw_picture(&picture, fit(shot.width as f64, shot.height as f64, inner));
-                        let name = format!("{}  {}", i + 1, shot.title.trim());
+                        // Read in the title's own direction, but kept on the side where lists start.
+                        let name = format!("{}. {}", i + 1, shot.title.trim());
+                        let own = direction_of(&shot.title, if rtl { Dir::Rtl } else { Dir::Ltr }) == Dir::Rtl;
+                        let side = if own == rtl { Align::Start } else { Align::End };
                         let line = Area::new(a.x + 10.0 * s, a.bottom() - 30.0 * s, a.w - 20.0 * s, 24.0 * s);
-                        c.clipped(line, || c.text(&name, line, face(13.0, true, Align::Start), colors.fg))
+                        c.clipped(line, || c.text(&name, line, Face { rtl: own, ..face(13.0, true, side) }, colors.fg))
                     })?;
                 }
                 GuidePart::Preview if !empty => {

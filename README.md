@@ -18,6 +18,8 @@ Everything stays on the device: no uploads, accounts or telemetry. A screenshot 
 | Ctrl+S | Save as PNG |
 | Ctrl+Shift+S | Save straight into the folder chosen in Settings |
 | G | Add to the guide |
+| O | Copy the text in the image (Arabic needs the Arabic language in Windows) |
+| L | Long capture: scrolls the page and joins it into one image (Esc stops) |
 | Ctrl+P | Pin the image on top of all windows (Esc closes it) |
 | V A T R H N P C | Select, arrow, text, rectangle, highlighter, number, pixelate, cover |
 | Arrow keys (Shift: 10 pixels) | Move the selected object, or the area |
