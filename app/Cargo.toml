@@ -1,0 +1,62 @@
+[package]
+name = "uni-snap"
+version.workspace = true
+edition.workspace = true
+description = "Uni Snap: capture part of the screen and annotate it"
+authors = ["UniToolApp"]
+
+[dependencies]
+snap-core = { path = "../core" }
+
+[target.'cfg(windows)'.dependencies]
+arboard = { version = "3.6", default-features = false, features = ["image-data"] }
+auto-launch = "0.6.1"
+serde_json = "1"
+sha2 = "0.10"
+# Only for the updater. TLS comes from Windows itself.
+ureq = { version = "3", default-features = false, features = ["native-tls", "json"] }
+windows-numerics = "0.3"
+windows = { version = "0.62", features = [
+  "Foundation_Numerics",
+  "Globalization",
+  "Graphics_Imaging",
+  "Media_Ocr",
+  "Storage_Streams",
+  "Win32_Foundation",
+  "Win32_Graphics_Direct2D",
+  "Win32_Graphics_Direct2D_Common",
+  "Win32_Graphics_DirectWrite",
+  "Win32_Graphics_Dwm",
+  "Win32_Graphics_Dxgi_Common",
+  "Win32_Graphics_Gdi",
+  "Win32_Graphics_Imaging",
+  "Win32_System_Com",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Registry",
+  "Win32_System_SystemInformation",
+  "Win32_Security",
+  "Win32_System_Threading",
+  "Win32_UI_Controls",
+  "Win32_UI_HiDpi",
+  "Win32_UI_Input_Ime",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Shell",
+  "Win32_UI_Shell_Common",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
+winresource = "0.1"
+
+[dev-dependencies]
+base64 = "0.22"
+jpeg-encoder = "0.6"
+png = "0.18"
+
+[target.'cfg(windows)'.dev-dependencies]
+windows = { version = "0.62", features = ["Win32_Devices_Display", "Win32_System_ProcessStatus"] }
+
+# Drives the finished program on a real desktop: cargo test --release --test e2e -- --run
+[[test]]
+name = "e2e"
+harness = false

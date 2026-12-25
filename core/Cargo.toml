@@ -1,0 +1,10 @@
+[package]
+name = "snap-core"
+version.workspace = true
+edition.workspace = true
+description = "Everything in Uni Snap that needs no Windows call: geometry, objects, editing, layout, settings. Runs and is tested on any OS."
+
+[dependencies]
+png = "0.18"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
