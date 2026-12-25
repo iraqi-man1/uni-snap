@@ -9,7 +9,8 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # A run takes long on Windows, so a new push waits for its result instead of discarding it.
+  cancel-in-progress: false
 
 jobs:
   rust-tests:
