@@ -445,7 +445,10 @@ mod run {
         let text = changed(&got, area, 510).expect("text in the copy");
         assert!(text.2 <= 1203 && text.0 < 1200 - (60.0 * s) as i32, "Arabic text at {text:?}");
         assert!(text.3 - text.1 > (40.0 * s) as i32, "two lines of text: {text:?}");
-        let differ = shown.rgba.chunks(4).zip(got.rgba.chunks(4)).filter(|(a, b)| (0..3).any(|i| a[i].abs_diff(b[i]) > 60)).count();
+        // Without room above the area its size label lies inside, at the right end. It is not exported.
+        let label = |i: usize| (i as u32 % area.w) as f64 > area.w as f64 - 120.0 * s && ((i as u32 / area.w) as f64) < 40.0 * s;
+        let pairs = shown.rgba.chunks(4).zip(got.rgba.chunks(4)).enumerate();
+        let differ = pairs.filter(|(i, (a, b))| !label(*i) && (0..3).any(|c| a[c].abs_diff(b[c]) > 60)).count();
         assert!(differ < 400, "the copy differs from the screen in {differ} pixels");
 
         app.capture(out);
