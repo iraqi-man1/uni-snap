@@ -208,7 +208,9 @@ def round_trip(app, percent, folder):
         app.capture()
         drag((0, 0), (W - 1, H - 1))
         press(CTRL, S)
-        time.sleep(2)
+        # The first dialog on a cold machine can take seconds. Keys typed before it would be lost.
+        wait("save dialog", lambda: u.IsWindowVisible(u.FindWindowW("#32770", "Save As")))
+        time.sleep(1.5)
         shot(f"save-dialog-{percent}")
         target = folder / f"full-{percent}.png"
         press(CTRL, 0x41)
@@ -265,7 +267,9 @@ files_before = set(CONFIG.iterdir())
 with App() as app, tempfile.TemporaryDirectory() as tmp:
     time.sleep(4)
     assert not windows(app.p.pid), f"nothing should be visible: {windows(app.p.pid)}"
-    print(f"idle CPU before any capture: {app.cpu(10):.2f}% of one core", flush=True)
+    start = [app.cpu(5) for _ in range(5)]
+    print("idle CPU from 4 s after the start, every 5 s:", " ".join(f"{x:.2f}%" for x in start), "of one core", flush=True)
+    assert min(start[-2:]) < 1, "not idle in the tray after starting"
     done, failed = [], []
     for percent in (100, 125, 150, 175, 200):
         if monitor_dpi() != percent * 96 // 100 and not set_scale(percent):
