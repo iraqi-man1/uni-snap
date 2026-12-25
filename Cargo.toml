@@ -4,7 +4,7 @@ resolver = "2"
 
 # The one place that holds the version.
 [workspace.package]
-version = "0.12.0"
+version = "0.13.0"
 edition = "2021"
 
 [profile.release]

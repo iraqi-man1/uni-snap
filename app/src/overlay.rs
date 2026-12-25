@@ -41,6 +41,8 @@ pub enum Action {
     /// Keep the image on screen, on top of all windows.
     Pin,
     Guide,
+    Read,
+    Long,
 }
 
 /// Everything about the look that is the same on all monitors.
@@ -276,6 +278,8 @@ impl Session {
                 }
             }
             VK_G if free && !ctrl && !shift && !held => return self.click(i, Item::Guide),
+            VK_O if free && !ctrl && !shift && !held => return self.click(i, Item::Read),
+            VK_L if free && !ctrl && !shift && !held => return self.click(i, Item::Long),
             _ if free && !ctrl && !shift && !held && !win::pressed(VK_MENU) => {
                 if let Some(tool) = u8::try_from(key.0).ok().and_then(|k| layout::tool_for_key(k as char)) {
                     return self.click(i, Item::Tool(tool));
@@ -301,7 +305,7 @@ impl Session {
                     o.editor.redo()
                 }
             }
-            Item::Copy | Item::Save | Item::Pin | Item::Guide => {
+            Item::Copy | Item::Save | Item::Pin | Item::Guide | Item::Read | Item::Long => {
                 o.editor.finish_typing();
             }
             _ => {}
@@ -313,6 +317,8 @@ impl Session {
             Item::Save => Some(Action::Save),
             Item::Pin => Some(Action::Pin),
             Item::Guide => Some(Action::Guide),
+            Item::Read => Some(Action::Read),
+            Item::Long => Some(Action::Long),
             Item::Cancel => Some(Action::Cancel),
             _ => None,
         }
@@ -922,6 +928,8 @@ impl Overlay {
             Item::Save => t.save,
             Item::Pin => t.pin,
             Item::Guide => t.guide_add,
+            Item::Read => t.read,
+            Item::Long => t.long,
             Item::Cancel => t.cancel,
             Item::Divider => return Ok(()),
         };

@@ -17,6 +17,7 @@ pub mod rect;
 pub mod release;
 pub mod selection;
 pub mod spring;
+pub mod stitch;
 pub mod strings;
 pub mod svg;
 pub mod text;

@@ -3,6 +3,20 @@
 use crate::history::History;
 use std::ops::Range;
 
+/// Chooses between what an Arabic and another reader found in the same image. A reader finds little
+/// or nonsense in a script it does not know, so the script with the most real letters decides.
+pub fn better_reading(arabic: Option<String>, other: Option<String>) -> String {
+    let letters = |t: &str| t.chars().filter(|c| c.is_alphabetic()).count();
+    let arabic_letters = |t: &str| t.chars().filter(|c| ('\u{600}'..='\u{6ff}').contains(c) && c.is_alphabetic()).count();
+    match (arabic, other) {
+        (Some(a), Some(o)) => {
+            let own = arabic_letters(&a);
+            if own * 5 >= letters(&a) * 2 && own * 3 >= letters(&o) && own > 0 { a } else { o }
+        }
+        (a, o) => a.or(o).unwrap_or_default(),
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dir {
     Ltr,
@@ -209,6 +223,16 @@ mod tests {
         assert_eq!(direction_of("123 - مرحبا", Dir::Ltr), Dir::Rtl);
         assert_eq!(direction_of("١٢٣", Dir::Ltr), Dir::Ltr);
         assert_eq!(direction_of("", Dir::Rtl), Dir::Rtl);
+    }
+
+    #[test]
+    fn chooses_the_reader_that_knows_the_script() {
+        let pick = |a: &str, o: &str| better_reading(Some(a.into()), Some(o.into()));
+        assert_eq!(pick("مرحبا بكم في البرنامج", "lJ yo l."), "مرحبا بكم في البرنامج");
+        assert_eq!(pick("ا Hello wor", "Hello world"), "Hello world");
+        assert_eq!(pick("", "Hello"), "Hello");
+        assert_eq!(better_reading(None, Some("x".into())), "x");
+        assert_eq!(better_reading(None, None), "");
     }
 
     #[test]

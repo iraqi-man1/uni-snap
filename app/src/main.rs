@@ -9,8 +9,10 @@ mod draw;
 mod export;
 mod gfx;
 mod guide;
+mod ocr;
 mod overlay;
 mod pin;
+mod scroll;
 mod settings;
 mod store;
 mod theme;
@@ -24,7 +26,8 @@ use overlay::{Action, Look, Session};
 use settings::{Facts, Settings, Wish};
 use snap_core::config::key_code;
 use snap_core::guide::{Guide, Source};
-use snap_core::{strings, Config, Lang, Rect, Theme};
+use snap_core::{strings, Config, Frame, Lang, Rect, Theme};
+use toast::Click;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -59,6 +62,8 @@ struct App {
     guide: Guide,
     guide_window: Option<GuideWindow>,
     toast: Option<toast::Toast>,
+    /// A long capture runs.
+    scrolling: bool,
     settings: Option<Settings>,
     hotkey_on: bool,
     autostart: bool,
@@ -135,6 +140,9 @@ impl App {
 
     /// `again` selects the last area at once.
     fn capture(&mut self, again: bool) {
+        if self.scrolling {
+            return;
+        }
         if self.toast.is_some() {
             // The message about the last capture must not be part of this one.
             self.close_toast();
@@ -173,7 +181,27 @@ impl App {
             self.config.last_area = selected;
             store::save(&self.config);
         }
+        if action == Action::Long {
+            let (Some(l), scale) = (selected, session.scale()) else { return };
+            let at = Rect { x: l.monitor.x + area.x, y: l.monitor.y + area.y, ..area };
+            self.end_capture();
+            self.scrolling = true;
+            win::later(self.main, move || {
+                with(|app| {
+                    app.tell(app.look().strings.long_running.into(), Click::Nothing, true);
+                    scroll::start(app.main, at, scale);
+                });
+            });
+            return;
+        }
         let image = draw::flatten(&self.gfx, &frame, area, &list);
+        if action == Action::Read {
+            // The finished image: what is covered or pixelated is not read either.
+            if let Ok(image) = image {
+                ocr::start(self.main, image);
+            }
+            return self.end_capture();
+        }
         if action == Action::Guide {
             let (editing, scale) = (session.editing, session.scale());
             let added = image.and_then(|image| {
@@ -199,8 +227,7 @@ impl App {
                 with(|app| {
                     // With the guide in view there is nothing to tell.
                     if app.guide_window.is_none() {
-                        app.close_toast();
-                        app.toast = toast::Toast::open(&app.gfx, app.look(), text).ok();
+                        app.tell(text, Click::OpenGuide, false);
                     }
                 });
             });
@@ -242,7 +269,7 @@ impl App {
         session.busy = true;
         win::later(self.main, move || {
             // The dialog handles messages while it is open, so the app's state is not in use here.
-            let saved = image.and_then(|image| match ask_for_file(hwnd, &file_name(), COMDLG_FILTERSPEC { pszName: w!("PNG"), pszSpec: w!("*.png") }, w!("png"))? {
+            let saved = image.and_then(|image| match ask_for_file(Some(hwnd), &file_name(), COMDLG_FILTERSPEC { pszName: w!("PNG"), pszSpec: w!("*.png") }, w!("png"))? {
                 Some(path) => export::save_png(&image, &path).map(|()| true),
                 None => Ok(false),
             });
@@ -258,6 +285,40 @@ impl App {
                 }
             });
         });
+    }
+
+    fn tell(&mut self, text: String, click: Click, stays: bool) {
+        self.close_toast();
+        self.toast = toast::Toast::open(&self.gfx, self.look(), text, click, stays).ok();
+    }
+
+    fn text_read(&mut self, r: ocr::Reading) {
+        let t = self.look().strings;
+        let text = r.text.trim();
+        let message = if !r.any {
+            t.read_missing.into()
+        } else if text.is_empty() {
+            t.read_none.into()
+        } else if export::copy_text(text.into()).is_err() {
+            t.copy_failed.into()
+        } else if !r.arabic && self.config.lang == Lang::Ar {
+            t.read_no_arabic.into()
+        } else {
+            t.read_done.replace("{v}", &text.chars().count().to_string())
+        };
+        self.tell(message, Click::Nothing, false);
+    }
+
+    fn scrolled(&mut self, result: Result<(Frame, bool), String>) {
+        self.scrolling = false;
+        let t = self.look().strings;
+        let Ok((image, moved)) = result else { return self.tell(t.capture_failed.into(), Click::Nothing, false) };
+        let size = format!("{} × {}", image.width, image.height);
+        match export::copy(image.clone()) {
+            Ok(()) if moved => self.tell(t.long_done.replace("{v}", &size), Click::Save(image), false),
+            Ok(()) => self.tell(t.long_still.into(), Click::Nothing, false),
+            Err(_) => self.tell(t.copy_failed.into(), Click::Save(image), false),
+        }
     }
 
     fn close_toast(&mut self) {
@@ -334,7 +395,7 @@ impl App {
                         Export::Html => (w!("HTML"), w!("*.html"), w!("html")),
                         Export::Png => (w!("PNG"), w!("*.png"), w!("png")),
                     };
-                    let saved = match ask_for_file(owner, &title, COMDLG_FILTERSPEC { pszName: name, pszSpec: pattern }, ending) {
+                    let saved = match ask_for_file(Some(owner), &title, COMDLG_FILTERSPEC { pszName: name, pszSpec: pattern }, ending) {
                         Ok(Some(path)) => std::fs::write(path, data).map(|()| true).map_err(|e| e.to_string()),
                         Ok(None) => Ok(false),
                         Err(e) => Err(e),
@@ -496,9 +557,9 @@ fn file_name() -> String {
 }
 
 /// Shows a file dialog. None when the user closed it.
-unsafe fn answer(dialog: &IFileDialog, owner: HWND) -> windows::core::Result<Option<PathBuf>> {
+unsafe fn answer(dialog: &IFileDialog, owner: Option<HWND>) -> windows::core::Result<Option<PathBuf>> {
     unsafe {
-        match dialog.Show(Some(owner)) {
+        match dialog.Show(owner) {
             Err(e) if e.code() == ERROR_CANCELLED.to_hresult() => return Ok(None),
             other => other?,
         }
@@ -513,12 +574,12 @@ fn ask_for_folder(owner: HWND) -> windows::core::Result<Option<PathBuf>> {
     unsafe {
         let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
         dialog.SetOptions(dialog.GetOptions()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)?;
-        answer(&dialog, owner)
+        answer(&dialog, Some(owner))
     }
 }
 
 /// Windows' own save dialog. None when the user closed it.
-fn ask_for_file(owner: HWND, name: &str, kind: COMDLG_FILTERSPEC, ending: PCWSTR) -> Result<Option<PathBuf>, String> {
+fn ask_for_file(owner: Option<HWND>, name: &str, kind: COMDLG_FILTERSPEC, ending: PCWSTR) -> Result<Option<PathBuf>, String> {
     let ask = || -> windows::core::Result<Option<PathBuf>> {
         unsafe {
             let dialog: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)?;
@@ -578,6 +639,18 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         }
         WM_SHOW_SETTINGS => {
             with(App::open_settings);
+        }
+        ocr::WM_READ => {
+            let reading = ocr::received(lp);
+            win::later(hwnd, move || {
+                with(|a| a.text_read(reading));
+            });
+        }
+        scroll::WM_SCROLLED => {
+            let result = scroll::received(lp);
+            win::later(hwnd, move || {
+                with(|a| a.scrolled(result));
+            });
         }
         WM_SHOW_GUIDE => {
             with(App::open_guide);
@@ -650,13 +723,23 @@ unsafe extern "system" fn guide_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
 unsafe extern "system" fn toast_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let handled = with(|a| {
         let (result, close, open) = a.toast.as_mut().filter(|t| t.hwnd == hwnd)?.message(msg);
+        let click = if open { a.toast.as_mut().and_then(|t| t.click.take()) } else { None };
         if close {
             a.close_toast();
         }
-        if open {
-            win::later(a.main, || {
+        match click {
+            Some(Click::OpenGuide) => win::later(a.main, || {
                 with(App::open_guide);
-            });
+            }),
+            Some(Click::Save(image)) => win::later(a.main, move || {
+                let kind = COMDLG_FILTERSPEC { pszName: w!("PNG"), pszSpec: w!("*.png") };
+                if let Ok(Some(path)) = ask_for_file(None, &file_name(), kind, w!("png")) {
+                    if export::save_png(&image, &path).is_err() {
+                        with(|a| a.tell(a.look().strings.save_failed.into(), Click::Nothing, false));
+                    }
+                }
+            }),
+            _ => {}
         }
         result
     });
@@ -715,6 +798,7 @@ fn main() {
             guide: Guide::default(),
             guide_window: None,
             toast: None,
+            scrolling: false,
             settings: None,
             hotkey_on: false,
             autostart: false,

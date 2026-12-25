@@ -61,6 +61,15 @@ strings! {
     autostart: "التشغيل مع ويندوز", "Start with Windows";
 
     guide_add: "أضف للشرح (G)", "Add to guide (G)";
+    read: "استخراج النص (O)", "Copy the text in it (O)";
+    read_done: "نُسخ النص ({v} حرف).", "Text copied ({v} characters).";
+    read_none: "لا يوجد نص واضح في هذه المنطقة.", "No readable text in this area.";
+    read_no_arabic: "نُسخ النص. لقراءة العربي، أضف اللغة العربية من إعدادات ويندوز.", "Text copied. To read Arabic, add the Arabic language in Windows settings.";
+    read_missing: "لا توجد لغة لقراءة النص. أضف لغة من إعدادات ويندوز.", "Windows has no language installed that can read text. Add one in Windows settings.";
+    long: "لقطة طويلة مع التمرير (L)", "Long capture with scrolling (L)";
+    long_running: "جارٍ التمرير والالتقاط… اضغط Esc للتوقف.", "Scrolling and capturing… Press Esc to stop.";
+    long_done: "نُسخت اللقطة الطويلة ({v}). اضغط هنا لحفظها.", "Long capture copied ({v}). Click to save it.";
+    long_still: "لم تتحرك الصفحة، فنُسخت المنطقة كما هي.", "The page did not move, so the area was copied as it is.";
     guide_added: "أضيفت اللقطة {v} للشرح. اضغط هنا لفتحه.", "Capture {v} added to the guide. Click to open it.";
     guide_changed: "تعدّلت اللقطة {v}. اضغط هنا لفتح الشرح.", "Capture {v} was changed. Click to open the guide.";
     tray_guide: "الشرح ({v})…", "Guide ({v})…";

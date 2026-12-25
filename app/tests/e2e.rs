@@ -11,8 +11,10 @@ fn main() {}
 #[cfg(windows)]
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    match args.iter().position(|a| a == "--run" || a == "--pattern") {
+    match args.iter().position(|a| a == "--run" || a == "--pattern" || a == "--page" || a == "--text") {
         Some(i) if args[i] == "--pattern" => run::pattern(),
+        Some(i) if args[i] == "--page" => run::page(),
+        Some(i) if args[i] == "--text" => run::text(&args[i + 1]),
         Some(i) => run::all(args.get(i + 1).map(Into::into)),
         None => println!("skipped: pass `-- --run` on a test machine"),
     }
@@ -108,6 +110,77 @@ mod run {
         }
     }
 
+    const PAGE: (i32, i32) = (900, 3000);
+
+    /// One pixel of the page that scrolls: rows of "text" with empty rows between them.
+    fn printed(x: i32, y: i32) -> [u8; 3] {
+        if y % 30 < 12 { [255; 3] } else { [(x / 7 * 13 + y / 30 * 57) as u8, (y >> 4) as u8, (y * 3) as u8] }
+    }
+    static SCROLLED: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+    fn show(proc: WNDPROC, class: windows::core::PCWSTR, at: P, size: (i32, i32)) {
+        unsafe {
+            let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            let instance = GetModuleHandleW(None).unwrap().into();
+            RegisterClassW(&WNDCLASSW { lpfnWndProc: proc, hInstance: instance, lpszClassName: class, ..Default::default() });
+            CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, class, class, WS_POPUP | WS_VISIBLE, at.0, at.1, size.0, size.1, None, None, Some(instance), None).unwrap();
+            let mut msg = MSG::default();
+            while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                DispatchMessageW(&msg);
+            }
+        }
+    }
+
+    /// A window with a long page, 600 rows at a time. One turn of the wheel moves it by 100 rows.
+    pub fn page() {
+        use std::sync::atomic::Ordering::Relaxed;
+        unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+            unsafe {
+                match msg {
+                    WM_MOUSEWHEEL => {
+                        let turns = (wp.0 >> 16) as i16 as i32 / 120;
+                        SCROLLED.store((SCROLLED.load(Relaxed) - turns * 100).clamp(0, PAGE.1 - 600), Relaxed);
+                        let _ = InvalidateRect(Some(hwnd), None, false);
+                    }
+                    WM_PAINT => {
+                        let from = SCROLLED.load(Relaxed);
+                        let data: Vec<u8> = (0..600).flat_map(|y| (0..PAGE.0).flat_map(move |x| { let [r, g, b] = printed(x, y + from); [b, g, r, 0] })).collect();
+                        let mut ps = PAINTSTRUCT::default();
+                        let dc = BeginPaint(hwnd, &mut ps);
+                        SetDIBitsToDevice(dc, 0, 0, PAGE.0 as u32, 600, 0, 0, 0, 600, data.as_ptr() as _, &header(PAGE.0 as u32, 600), DIB_RGB_COLORS);
+                        let _ = EndPaint(hwnd, &ps);
+                    }
+                    _ => return DefWindowProcW(hwnd, msg, wp, lp),
+                }
+                LRESULT(0)
+            }
+        }
+        show(Some(proc), w!("page"), (300, 200), (PAGE.0, 600));
+    }
+
+    /// A white window with one line of large black text.
+    pub fn text(line: &str) {
+        thread_local!(static LINE: std::cell::RefCell<Vec<u16>> = const { std::cell::RefCell::new(Vec::new()) });
+        LINE.set(line.encode_utf16().collect());
+        unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+            unsafe {
+                if msg == WM_PAINT {
+                    let mut ps = PAINTSTRUCT::default();
+                    let dc = BeginPaint(hwnd, &mut ps);
+                    let mut r = RECT { left: 0, top: 0, right: 700, bottom: 160 };
+                    FillRect(dc, &r, HBRUSH(GetStockObject(WHITE_BRUSH).0));
+                    let font = CreateFontW(-40, 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, w!("Segoe UI"));
+                    SelectObject(dc, font.into());
+                    LINE.with_borrow_mut(|l| DrawTextW(dc, l, &mut r, DT_CENTER | DT_VCENTER | DT_SINGLELINE));
+                    let _ = EndPaint(hwnd, &ps);
+                    return LRESULT(0);
+                }
+                DefWindowProcW(hwnd, msg, wp, lp)
+            }
+        }
+        show(Some(proc), w!("text"), (400, 300), (700, 160));
+    }
+
     // ---- Input ----
 
     fn ms(n: u64) {
@@ -186,7 +259,7 @@ mod run {
 
     fn wait<T>(what: &str, out: &Out, mut test: impl FnMut() -> Option<T>) -> T {
         let start = Instant::now();
-        while start.elapsed() < Duration::from_secs(15) {
+        while start.elapsed() < Duration::from_secs(40) {
             if let Some(t) = test() {
                 return t;
             }
@@ -537,6 +610,57 @@ mod run {
         std::env::temp_dir().join("uni-snap-e2e")
     }
 
+    fn helper(args: &[&str]) -> App {
+        let child = App(Command::new(std::env::current_exe().unwrap()).args(args).spawn().unwrap());
+        while child.windows().is_empty() {
+            ms(20);
+        }
+        ms(500);
+        child
+    }
+
+    /// The long capture joins the whole page without losing or repeating a row.
+    fn long_page(app: &App, out: &Out) {
+        let page = helper(&["--page"]);
+        app.capture(out);
+        click((700, 500)); // selects the window
+        press(&[VK_L]);
+        ms(1500);
+        out.shot("long-running");
+        wait("the end of the long capture", out, || {
+            ms(400); // looking all the time would keep the app from using the clipboard
+            let i = arboard::Clipboard::new().ok()?.get_image().ok()?;
+            (i.width == PAGE.0 as usize).then_some(())
+        });
+        let got = clipboard();
+        out.keep("long-copy", &got);
+        assert_eq!((got.width, got.height), (PAGE.0 as u32, PAGE.1 as u32));
+        for y in 0..PAGE.1 {
+            for x in 0..PAGE.0 {
+                assert_eq!(at(&got, x, y), printed(x, y), "pixel {x},{y} of the long capture");
+            }
+        }
+        out.shot("long-done");
+        drop(page);
+        wait("the message to go away", out, || app.windows().is_empty().then_some(()));
+        println!("ok  long capture: {} rows joined exactly", got.height);
+    }
+
+    fn read_text(app: &App, out: &Out, name: &str, line: &str) {
+        let shown = helper(&["--text", line]);
+        arboard::Clipboard::new().unwrap().set_text("nothing").unwrap();
+        app.capture(out);
+        click((700, 350));
+        press(&[VK_O]);
+        wait("the message about the text", out, || (app.windows().len() == 1 && !app.overlay()).then_some(()));
+        ms(300);
+        out.shot(&format!("read-{name}"));
+        let got = arboard::Clipboard::new().unwrap().get_text().unwrap();
+        println!("read ({name}): {line:?} as {got:?}");
+        drop(shown);
+        wait("the message to go away", out, || app.windows().is_empty().then_some(()));
+    }
+
     /// Two captures, their texts and links, all three exports, a new order, and editing again.
     fn guide(app: &App, out: &Out) {
         let background = App(Command::new(std::env::current_exe().unwrap()).arg("--pattern").spawn().unwrap());
@@ -731,6 +855,9 @@ mod run {
         set_scale(100);
         ms(1000);
         guide(&app, &out);
+        long_page(&app, &out);
+        read_text(&app, &out, "english", "Hello Uni Snap 2026");
+        read_text(&app, &out, "arabic", "مرحبا بكم في البرنامج");
         let (cpu, memory) = (app.cpu(5), app.memory());
         println!("idle after all captures: {cpu:.2}% of one core, {memory:.1} MB");
         assert!(failed.is_empty(), "failed at {failed:?}");

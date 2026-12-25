@@ -21,6 +21,10 @@ pub enum Item {
     Redo,
     /// Add to the guide.
     Guide,
+    /// Read the text in the image.
+    Read,
+    /// Scroll and capture the whole page.
+    Long,
     Copy,
     Save,
     Pin,
@@ -57,7 +61,7 @@ fn groups() -> [Vec<Item>; 5] {
         (0..COLORS.len()).map(Item::Color).collect(),
         SIZES.map(Item::Size).to_vec(),
         vec![Item::Undo, Item::Redo],
-        vec![Item::Guide, Item::Copy, Item::Save, Item::Pin, Item::Cancel],
+        vec![Item::Guide, Item::Read, Item::Long, Item::Copy, Item::Save, Item::Pin, Item::Cancel],
     ]
 }
 

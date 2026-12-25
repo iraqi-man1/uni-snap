@@ -3,17 +3,31 @@ use arboard::{Clipboard, ImageData, SetExtWindows};
 use snap_core::Frame;
 use std::path::Path;
 
+/// Another program, such as a clipboard manager, can hold the clipboard for a moment.
+fn patiently(mut put: impl FnMut() -> Result<(), arboard::Error>) -> Result<(), String> {
+    let mut last = put();
+    for wait in [30, 60, 120, 240, 400] {
+        if last.is_ok() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(wait));
+        last = put();
+    }
+    last.map_err(|e| e.to_string())
+}
+
 /// Puts the image on the clipboard. It is marked so Windows does not sync it to the cloud
 /// clipboard: screenshots stay on this device.
 pub fn copy(image: Frame) -> Result<(), String> {
-    let data = ImageData { width: image.width as usize, height: image.height as usize, bytes: image.rgba.into() };
-    Clipboard::new()
-        .and_then(|mut c| c.set().exclude_from_cloud().image(data))
-        .map_err(|e| e.to_string())
+    let (width, height) = (image.width as usize, image.height as usize);
+    patiently(|| {
+        let data = ImageData { width, height, bytes: image.rgba.as_slice().into() };
+        Clipboard::new()?.set().exclude_from_cloud().image(data)
+    })
 }
 
 pub fn copy_text(text: String) -> Result<(), String> {
-    Clipboard::new().and_then(|mut c| c.set().exclude_from_cloud().text(text)).map_err(|e| e.to_string())
+    patiently(|| Clipboard::new()?.set().exclude_from_cloud().text(text.as_str()))
 }
 
 pub fn pasted_text() -> Option<String> {

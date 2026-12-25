@@ -58,6 +58,8 @@ pub enum IconOf {
     Save,
     Pin,
     Guide,
+    Read,
+    Long,
     Cancel,
 }
 
@@ -78,6 +80,8 @@ impl Icon {
             Item::Save => IconOf::Save,
             Item::Pin => IconOf::Pin,
             Item::Guide => IconOf::Guide,
+            Item::Read => IconOf::Read,
+            Item::Long => IconOf::Long,
             Item::Cancel => IconOf::Cancel,
             _ => return None,
         }))
@@ -97,6 +101,9 @@ impl Icon {
             Icon::Item(IconOf::Cover) => "M2.500 12C4.500 8 8 5.500 12 5.500C16 5.500 19.500 8 21.500 12C19.500 16 16 18.500 12 18.500C8 18.500 4.500 16 2.500 12zM9 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0M4 20 20 4",
             Icon::Item(IconOf::Step) => "M2 12a10 10 0 1 0 20 0 10 10 0 1 0-20 0M10 9l2.500-2v10M10 17h5",
             Icon::Item(IconOf::Pin) => "M12 17v5M9 10.760a2 2 0 0 1-1.110 1.790l-1.780.9A2 2 0 0 0 5 15.240V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.110-1.790l-1.780-.9A2 2 0 0 1 15 10.760V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z",
+            // Lines of text in a frame, and an arrow going far down.
+            Icon::Item(IconOf::Read) => "M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 8h10M7 12h10M7 16h6",
+            Icon::Item(IconOf::Long) => "M5 3h14M5 7h14M12 11v10M7 16l5 5 5-5",
             // Sheets with a plus.
             Icon::Item(IconOf::Guide) => "M9.500 10.500v6M6.500 13.500h6M8 3h11a2 2 0 0 1 2 2v11M5 6h9a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z",
             Icon::Item(IconOf::Undo) => "M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5 5.5 5.5 0 0 1-5.5 5.5H11",
