@@ -21,12 +21,14 @@ registerMessages("ar", {
   "capture.copyFailed": "تعذّر النسخ: {e}",
   "capture.saveFailed": "تعذّر الحفظ: {e}",
 
-  "settings.appearance": "المظهر واللغة",
+  "settings.general": "عام",
   "settings.language": "اللغة",
   "settings.theme": "الوضع",
   "settings.theme.light": "فاتح",
   "settings.theme.dark": "داكن",
   "settings.theme.system": "تلقائي",
+  "settings.autostart": "التشغيل مع ويندوز",
+  "settings.autostartFailed": "تعذّر تغيير التشغيل مع ويندوز: {e}",
   "settings.privacy": "تبقى لقطاتك على هذا الجهاز. لا يتصل التطبيق بالإنترنت إلا للتحقق من التحديثات عندما تطلب ذلك.",
 
   "hotkey.title": "اختصار الالتقاط",
@@ -61,12 +63,14 @@ registerMessages("en", {
   "capture.copyFailed": "Could not copy: {e}",
   "capture.saveFailed": "Could not save: {e}",
 
-  "settings.appearance": "Appearance and language",
+  "settings.general": "General",
   "settings.language": "Language",
   "settings.theme": "Theme",
   "settings.theme.light": "Light",
   "settings.theme.dark": "Dark",
   "settings.theme.system": "System",
+  "settings.autostart": "Start with Windows",
+  "settings.autostartFailed": "Could not change starting with Windows: {e}",
   "settings.privacy": "Your screenshots stay on this device. The app uses the internet only to look for updates, and only when you ask it to.",
 
   "hotkey.title": "Capture shortcut",

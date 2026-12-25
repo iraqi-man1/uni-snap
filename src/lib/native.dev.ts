@@ -6,6 +6,7 @@ type Call = { name: string; [k: string]: unknown };
 const calls: Call[] = [];
 const on = { start: (_: CaptureStart) => {}, end: (_: number) => {}, claimed: () => {}, locked: (_: boolean) => {} };
 let session = 0;
+let autostart = true;
 let hotkey: HotkeyState = { keys: "Ctrl+Alt+KeyS", active: true };
 const size = () => ({ width: Math.round(innerWidth * devicePixelRatio), height: Math.round(innerHeight * devicePixelRatio) });
 const start = () => on.start({ session: ++session, ...size() });
@@ -38,6 +39,8 @@ export const dev: Native = {
   copy: async (_, rect, image) => { calls.push({ name: "copy", rect, image }); end(); },
   save: async (_, rect, image, file) => { calls.push({ name: "save", rect, image, file }); return false; },
   setLanguage: async (lang) => { calls.push({ name: "language", lang }); },
+  autostart: async () => autostart,
+  setAutostart: async (on) => (autostart = on),
   updateWaiting: async (waiting) => { calls.push({ name: "update", waiting }); },
   hotkey: async () => hotkey,
   pauseHotkey: async () => {},

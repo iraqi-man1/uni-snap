@@ -18,11 +18,13 @@ pub enum Lang {
 pub struct Config {
     pub hotkey: String,
     pub lang: Lang,
+    /// "Start with Windows" was set once, by default or by the user. Windows keeps the choice itself.
+    pub autostart_decided: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { hotkey: DEFAULT_HOTKEY.into(), lang: Lang::default() }
+        Self { hotkey: DEFAULT_HOTKEY.into(), lang: Lang::default(), autostart_decided: false }
     }
 }
 
@@ -87,5 +89,6 @@ mod tests {
         let c = Config::parse(r#"{"hotkey":"F9","lang":"en","later":1}"#);
         assert_eq!((c.hotkey.as_str(), c.lang), ("F9", Lang::En));
         assert_eq!(Config::parse(&c.to_json()), c);
+        assert!(!c.autostart_decided, "a file from an older version gets the default once");
     }
 }

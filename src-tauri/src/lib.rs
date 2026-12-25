@@ -3,6 +3,7 @@
 #[cfg(not(windows))]
 compile_error!("Uni Snap runs on Windows only. On other systems test `src-tauri/core` instead.");
 
+mod autostart;
 mod capture;
 mod export;
 mod hotkey;
@@ -78,6 +79,8 @@ pub fn run() {
             hotkey::hotkey_resume,
             hotkey::hotkey_set,
             hotkey::language_set,
+            autostart::autostart_state,
+            autostart::autostart_set,
             tray::update_waiting,
             updates::check_updates,
             updates::download_update,
@@ -87,6 +90,7 @@ pub fn run() {
         .setup(|app| {
             let app = app.handle().clone();
             let first_start = hotkey::load(&app);
+            autostart::apply_default(&app);
             tray::create(&app)?;
             let taken = hotkey::register_stored(&app).is_err();
             if first_start || taken {

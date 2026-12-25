@@ -26,6 +26,9 @@ export interface Native {
   save(session: number, rect: Rect, image: Uint8Array | null, name: string): Promise<boolean>;
   /** For the tray menu, which is not part of any page. */
   setLanguage(lang: Lang): Promise<void>;
+  /** Whether Windows starts the app at sign-in. */
+  autostart(): Promise<boolean>;
+  setAutostart(on: boolean): Promise<boolean>;
   updateWaiting(waiting: boolean): Promise<void>;
   hotkey(): Promise<HotkeyState>;
   pauseHotkey(): Promise<void>;
@@ -77,6 +80,8 @@ const tauri: Native = {
   save: async (session, rect, image, name) =>
     invoke("capture_save", { session, rect, annotated: await sendImage(session, rect, image), name }),
   setLanguage: (lang) => invoke("language_set", { lang }),
+  autostart: () => invoke("autostart_state"),
+  setAutostart: (on) => invoke("autostart_set", { on }),
   updateWaiting: (waiting) => invoke("update_waiting", { waiting }),
   hotkey: () => invoke("hotkey_state"),
   pauseHotkey: () => invoke("hotkey_pause"),

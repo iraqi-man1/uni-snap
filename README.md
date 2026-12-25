@@ -5,7 +5,7 @@
 
 ---
 
-Uni Snap is a Windows tray app (Tauri 2 + React) built on the Ali App Blueprint. Everything stays on the device: no uploads, accounts or telemetry. A screenshot reaches the disk only when you save it. The only network use is the updater, which asks GitHub for new versions and is off until you turn it on in Settings.
+Uni Snap is a Windows tray app (Tauri 2 + React) built on the Ali App Blueprint. It starts with Windows unless you turn that off. Everything stays on the device: no uploads, accounts or telemetry. A screenshot reaches the disk only when you save it. The only network use is the updater, which asks GitHub for new versions and is off until you turn it on in Settings.
 
 | Key | Action |
 |---|---|

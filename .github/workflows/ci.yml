@@ -86,11 +86,15 @@ jobs:
           $app = Start-Process $exe -PassThru
           Start-Sleep 5
           if ($app.HasExited) { throw "the installed app stopped with code $($app.ExitCode)" }
+          $run = "HKCU:/Software/Microsoft/Windows/CurrentVersion/Run"
+          if (!(Get-ItemProperty $run).UniSnap) { throw "does not start with Windows" }
           Stop-Process $app -Force
           Start-Sleep 2
           Start-Process "$dir/uninstall.exe" -ArgumentList /S -Wait
           Start-Sleep 5
           if (Test-Path $exe) { throw "still there after uninstalling" }
+          if ((Get-ItemProperty $run).UniSnap) { throw "the uninstaller left the autostart entry" }
+          Remove-Item "$env:APPDATA/iq.unitoolapp.snap" -Recurse -Force -ErrorAction Ignore
           Write-Host "ok  installed, started and uninstalled"
 
       - name: Drive the real app

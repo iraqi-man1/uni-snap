@@ -395,6 +395,11 @@ async function settingsWindow() {
     assert.equal(await page.getByTestId("keys").textContent(), "CtrlShiftK");
     if (shots) await page.screenshot({ path: `${shots}/settings-${lang}.png` });
 
+    const start = page.getByRole("switch", { name: /^(Start with Windows|التشغيل مع ويندوز)$/ });
+    assert.equal(await start.getAttribute("aria-checked"), "true");
+    await start.click();
+    await page.waitForFunction(() => document.querySelector('[role="switch"]').getAttribute("aria-checked") === "false");
+
     // Theme and language reach the overlay page at once, and the tray is told.
     await page.getByText(/^(Dark|داكن)$/).click();
     await capture.waitForFunction(() => document.documentElement.dataset.theme === "dark");
@@ -410,7 +415,7 @@ async function settingsWindow() {
     context.on("request", (r) => new URL(r.url()).host !== new URL(url).host && !/^(data|blob):/.test(r.url()) && outside.push(r.url()));
     await page.waitForTimeout(4500); // the updater's own start-up delay is four seconds
     assert.deepEqual(outside, []);
-    assert.equal(await page.getByRole("switch").getAttribute("aria-checked"), "false");
+    assert.equal(await page.getByRole("switch", { name: /every 6 hours|كل 6 ساعات/ }).getAttribute("aria-checked"), "false");
     await context.close();
   }
   return "settings window, live theme and language, no network by default";

@@ -29,7 +29,7 @@ pub fn load(app: &AppHandle) -> bool {
     first
 }
 
-fn store(app: &AppHandle) -> Result<(), String> {
+pub fn store(app: &AppHandle) -> Result<(), String> {
     let path = file(app)?;
     let text = app.state::<Settings>().lock().to_json();
     std::fs::create_dir_all(path.parent().ok_or("no settings folder")?).map_err(|e| e.to_string())?;

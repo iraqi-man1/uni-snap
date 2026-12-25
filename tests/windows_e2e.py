@@ -5,7 +5,7 @@
 It moves the mouse, types keys, uses the clipboard and changes the display scale, so run it on a test
 machine. It stops UniSnap and deletes UniSnap's own settings. Needs: pip install pillow psutil
 """
-import base64, ctypes, io, json, os, shutil, subprocess, sys, tempfile, time, traceback
+import base64, ctypes, io, json, os, shutil, subprocess, sys, tempfile, time, traceback, winreg
 from ctypes import wintypes as w
 from pathlib import Path
 
@@ -170,6 +170,15 @@ def same(got, want, what):
     assert box is None, f"{what}: pixels differ in {box}"
 
 
+def starts_with_windows():
+    """The command Windows runs at sign-in, or None."""
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run") as k:
+            return winreg.QueryValueEx(k, "UniSnap")[0]
+    except FileNotFoundError:
+        return None
+
+
 def set_scale(percent):
     """Changes the primary display's scale the way Windows Settings does (an undocumented call)."""
     steps = [100, 125, 150, 175, 200, 225, 250, 300, 350]
@@ -313,6 +322,9 @@ with App() as app:
     shot("first-start")
     # Positions in the 620 px wide settings window at 100%, measured in Arabic, then in English.
     left, top = app.settings()[0][:2]
+    assert (starts_with_windows() or "").strip('"').lower() == str(EXE).lower(), f"autostart: {starts_with_windows()}"
+    click(left + 528, top + 496)
+    wait("autostart to be off", lambda: starts_with_windows() is None, 5)
     lang = lambda: json.loads((CONFIG / "config.json").read_text("utf-8"))["lang"]
     assert lang() == "ar"
     click(left + 179, top + 365)
@@ -324,11 +336,12 @@ with App() as app:
     click(left + 135, top + 447)  # light
     click(left + 179, top + 365)
     wait("Arabic to be stored", lambda: lang() == "ar", 5)
-print("ok  first start shows the settings; language and theme change", flush=True)
+print("ok  first start shows the settings; language, theme and autostart change", flush=True)
 
 files_before = set(CONFIG.iterdir())
 with App() as app, tempfile.TemporaryDirectory() as tmp:
     time.sleep(4)
+    assert starts_with_windows() is None, "a new start must not undo the user's choice"
     assert not windows(app.p.pid), f"nothing should be visible: {windows(app.p.pid)}"
     start = [app.cpu(5) for _ in range(5)]
     print("idle CPU from 4 s after the start, every 5 s:", " ".join(f"{x:.2f}%" for x in start), "of one core", flush=True)
