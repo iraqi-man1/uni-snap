@@ -79,6 +79,9 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if matches!(event, WindowEvent::Moved(_) | WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. }) {
+                overlay::hold_in_place(window.app_handle(), window.label());
+            }
             // Closing the window while it records keys must not leave the hotkey off.
             if window.label() == SETTINGS && matches!(event, WindowEvent::Destroyed) {
                 let _ = hotkey::register_stored(window.app_handle());

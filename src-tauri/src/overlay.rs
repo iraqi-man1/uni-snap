@@ -10,8 +10,9 @@ use tauri::{
     ipc::{InvokeBody, Request, Response},
     AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
+use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Dwm::*;
-use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE};
+use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE};
 
 const PREFIX: &str = "overlay-";
 /// If no page has drawn by then, something is broken: give the screen back.
@@ -21,6 +22,7 @@ const CLEAR_TIMEOUT: Duration = Duration::from_millis(500);
 
 struct Session {
     id: u32,
+    monitors: Vec<Rect>,
     frames: Vec<Arc<Frame>>,
     active: usize,
     shown: bool,
@@ -113,6 +115,22 @@ fn cover(w: &WebviewWindow, r: Rect) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Call this whenever an overlay window was moved or resized. A hidden window learns about a new
+/// display scale only when it is shown, and is then moved and resized for it. During a capture
+/// that would shift the frozen image, so the window goes straight back.
+pub fn hold_in_place(app: &AppHandle, label: &str) {
+    let Some(w) = app.get_webview_window(label) else { return };
+    let Ok(index) = index_of(&w) else { return };
+    let Some(want) = app.state::<Overlay>().lock().as_ref().and_then(|s| s.monitors.get(index).copied()) else { return };
+    let Ok(hwnd) = w.hwnd() else { return };
+    let mut r = RECT::default();
+    let known = unsafe { GetWindowRect(hwnd, &mut r) }.is_ok();
+    let edges = (want.x, want.y, want.x + want.w as i32, want.y + want.h as i32);
+    if known && (r.left, r.top, r.right, r.bottom) != edges {
+        let _ = cover(&w, want);
+    }
+}
+
 /// Makes the hidden windows ahead of the first capture.
 pub fn prepare(app: &AppHandle) {
     let Ok(screens) = capture::screens() else { return };
@@ -144,7 +162,7 @@ fn start(app: &AppHandle, state: &Overlay) -> Result<(), String> {
     let frames = screens.monitors.iter().map(|m| capture::grab(*m).map(Arc::new)).collect::<Result<Vec<_>, _>>()?;
     let id = state.next_id.fetch_add(1, Ordering::Relaxed) + 1;
     let sizes: Vec<_> = frames.iter().map(|f| (f.width, f.height)).collect();
-    *state.lock() = Some(Session { id, frames, active: screens.active, shown: false, busy: false, annotated: None });
+    *state.lock() = Some(Session { id, monitors: screens.monitors.clone(), frames, active: screens.active, shown: false, busy: false, annotated: None });
 
     for (i, (monitor, (width, height))) in screens.monitors.iter().zip(sizes).enumerate() {
         let opened = window_for(app, i).and_then(|w| {
@@ -215,6 +233,7 @@ pub async fn overlay_ready(window: WebviewWindow, state: State<'_, Overlay>, ses
         s.active == index
     };
     window.show().map_err(|e| e.to_string())?;
+    hold_in_place(window.app_handle(), window.label());
     if focus {
         window.set_focus().map_err(|e| e.to_string())?;
         let view: &tauri::Webview = window.as_ref();

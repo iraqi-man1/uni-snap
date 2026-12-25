@@ -164,7 +164,16 @@ export function Overlay() {
     };
   }, [run, stage]);
 
-  const dpr = window.devicePixelRatio;
+  // The scale can change just as the window appears, after the image was drawn.
+  const [dpr, setDpr] = useState(window.devicePixelRatio);
+  useEffect(() => {
+    const update = () => {
+      setDpr(window.devicePixelRatio);
+      stage.redraw();
+    };
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, [stage]);
   const bounds: Size = cap ? { w: cap.width, h: cap.height } : { w: 1, h: 1 };
   const pixel = (e: React.PointerEvent) => cssToPixel({ x: e.clientX, y: e.clientY }, dpr, bounds);
 

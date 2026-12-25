@@ -123,6 +123,7 @@ class App:
         wait("overlay to appear", self.overlay)
         ms = (time.perf_counter() - t) * 1000
         time.sleep(0.5)
+        assert self.overlay(), f"the overlay moved: {windows(self.p.pid)}"
         return ms
 
     def gone(self):
@@ -266,8 +267,8 @@ with App() as app, tempfile.TemporaryDirectory() as tmp:
     assert not windows(app.p.pid), f"nothing should be visible: {windows(app.p.pid)}"
     print(f"idle CPU before any capture: {app.cpu(10):.2f}% of one core", flush=True)
     done, failed = [], []
-    for percent in (100, 125, 150, 200):
-        if percent != 100 and not set_scale(percent):
+    for percent in (100, 125, 150, 175, 200):
+        if monitor_dpi() != percent * 96 // 100 and not set_scale(percent):
             print(f"SKIPPED {percent}%: this display does not offer it", flush=True)
             continue
         try:
