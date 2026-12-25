@@ -139,9 +139,11 @@ mod run {
         ms(20);
     }
     fn button(up: bool) {
+        // Windows notes the pointer's place when it handles the button, which can be a moment later.
+        ms(60);
         let flags = if up { MOUSEEVENTF_LEFTUP } else { MOUSEEVENTF_LEFTDOWN };
         send(INPUT_0 { mi: MOUSEINPUT { dwFlags: flags, ..Default::default() } }, INPUT_MOUSE);
-        ms(20);
+        ms(60);
     }
     fn click(p: P) {
         go(p);

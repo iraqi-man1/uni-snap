@@ -15,6 +15,20 @@ pub struct Mosaic {
     pub area: Rect,
 }
 
+impl Mosaic {
+    /// Every pixel of the covered area. Letting the graphics system enlarge the blocks instead can
+    /// put a block's edge one pixel off.
+    pub fn pixels(&self) -> Vec<u8> {
+        let (w, h, block) = (self.area.w as usize, self.area.h as usize, self.block as usize);
+        let mut out = Vec::with_capacity(w * h * 4);
+        for (row, colors) in self.rgba.chunks_exact(self.cols as usize * 4).enumerate() {
+            let line: Vec<u8> = colors.chunks_exact(4).flat_map(|c| c.repeat(block)).take(w * 4).collect();
+            (0..block.min(h - row * block)).for_each(|_| out.extend_from_slice(&line));
+        }
+        out
+    }
+}
+
 /// Average colour of each block. Blocks start at the area's corner, and the last ones may be cut
 /// off. A cut-off block still averages a full block of the image: the average of a one pixel wide
 /// strip would show nearly the original pixels.
@@ -78,6 +92,17 @@ mod tests {
         assert_eq!(m.rgba[8 * 4], average(&f, 30, 25));
         // At the image's own edge the whole block is taken from further in.
         assert_eq!(mosaic(&f, Rect::new(49, 39, 1, 1), 10.0).unwrap().rgba[0], average(&f, 40, 30));
+    }
+
+    #[test]
+    fn fills_whole_blocks_up_to_the_edge() {
+        let m = mosaic(&src(), Rect::new(10, 5, 21, 13), 10.0).unwrap();
+        let pixels = m.pixels();
+        assert_eq!(pixels.len(), 21 * 13 * 4);
+        for (i, p) in pixels.chunks(4).enumerate() {
+            let block = (i / 21 / 10) * 3 + i % 21 / 10;
+            assert_eq!(p, &m.rgba[block * 4..block * 4 + 4]);
+        }
     }
 
     #[test]

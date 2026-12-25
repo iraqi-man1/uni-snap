@@ -1,7 +1,7 @@
 //! Annotations on a canvas. The screen and the export use this same code, so they always match.
 use crate::gfx::{Block, Canvas, Gfx};
 use snap_core::objects::{Annotation, Area, List, Shape};
-use snap_core::pixelate::{mosaic, Mosaic};
+use snap_core::pixelate::mosaic;
 use snap_core::{arrow, Frame, Point, Rect};
 use std::rc::Rc;
 use windows::core::Result;
@@ -12,7 +12,7 @@ const HIGHLIGHT_ALPHA: f32 = 0.4;
 enum Ready {
     Path(ID2D1PathGeometry),
     Text(Block),
-    Blocks(ID2D1Bitmap, Mosaic),
+    Blocks(ID2D1Bitmap, Rect),
 }
 
 /// Prepared shapes of the objects drawn last time, so a drag redoes only what it changes.
@@ -29,7 +29,7 @@ fn prepare(c: &Canvas, o: &Annotation, src: &Frame) -> Result<Option<Ready>> {
         Shape::Highlight(points) => Ready::Path(c.g.stroke(points)?),
         Shape::Text { at, text } => Ready::Text(c.g.block(text, *at, o.width)?),
         Shape::Pixelate(r) => match mosaic(src, *r, o.width) {
-            Some(m) => Ready::Blocks(c.image(m.cols, m.rows, &m.rgba)?, m),
+            Some(m) => Ready::Blocks(c.image(m.area.w, m.area.h, &m.pixels())?, m.area),
             None => return Ok(None),
         },
         Shape::Rect(_) => return Ok(None),
@@ -46,11 +46,10 @@ fn draw(c: &Canvas, o: &Annotation, ready: Option<&Ready>) -> Result<()> {
         (Shape::Highlight(_), Some(Ready::Path(p))) => c.stroke_path(p, o.color, HIGHLIGHT_ALPHA, o.width),
         (_, Some(Ready::Path(p))) => c.fill_path(p, o.color),
         (_, Some(Ready::Text(b))) => c.block(b, o.color),
-        (_, Some(Ready::Blocks(image, m))) => c.clipped(m.area.into(), || {
-            let (w, h) = ((m.cols * m.block) as f64, (m.rows * m.block) as f64);
-            c.draw_image(image, Area::new(m.area.x as f64, m.area.y as f64, w, h));
+        (_, Some(Ready::Blocks(image, area))) => {
+            c.draw_image(image, Area::from(*area));
             Ok(())
-        }),
+        }
         _ => Ok(()),
     }
 }
