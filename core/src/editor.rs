@@ -2,7 +2,7 @@
 //! the tool, and whatever is being dragged or typed. The app only passes input in and draws.
 use crate::arrow::DEFAULT_BEND;
 use crate::history::History;
-use crate::objects::{object_at, put, text_area, Annotation, Area, Grip, Kind, List, Measure, Shape};
+use crate::objects::{object_at, put, text_area, Annotation, Area, Grip, Kind, List, Measure, Shape, KINDS};
 use crate::selection::{from_drag, is_click, move_rect, pixel, resize_rect, Handle, HANDLES};
 use crate::spring::Spring;
 use crate::text::{direction_of, tidy, Dir, TextEdit, LINE_HEIGHT};
@@ -30,12 +30,32 @@ pub struct Style {
 
 /// One style per tool, in the order of `KINDS`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Styles(pub [Style; 5]);
+#[serde(from = "Vec<Style>", into = "Vec<Style>")]
+pub struct Styles(pub [Style; KINDS.len()]);
+
+/// A list from an older version is shorter: the new tools get their default.
+impl From<Vec<Style>> for Styles {
+    fn from(stored: Vec<Style>) -> Self {
+        let mut all = Self::default();
+        for (to, from) in all.0.iter_mut().zip(stored) {
+            if COLORS.contains(&from.color) {
+                *to = from;
+            }
+        }
+        all
+    }
+}
+impl From<Styles> for Vec<Style> {
+    fn from(s: Styles) -> Self {
+        s.0.to_vec()
+    }
+}
 
 impl Default for Styles {
     fn default() -> Self {
-        let mut all = [Style { color: COLORS[0], size: StrokeSize::M }; 5];
+        let mut all = [Style { color: COLORS[0], size: StrokeSize::M }; KINDS.len()];
         all[Kind::Highlight as usize].color = COLORS[1];
+        all[Kind::Cover as usize].color = COLORS[4];
         Self(all)
     }
 }
@@ -49,6 +69,8 @@ pub fn width_of(kind: Kind, size: StrokeSize) -> f64 {
         Kind::Highlight => [14.0, 22.0, 34.0],
         // Large on purpose: small blocks leave text guessable.
         Kind::Pixelate => [12.0, 18.0, 28.0],
+        Kind::Cover => [1.0; 3],
+        Kind::Step => [24.0, 34.0, 48.0],
     };
     match size {
         StrokeSize::S => s,
@@ -133,6 +155,8 @@ pub struct Editor {
     scale: f64,
     pub reduce_motion: bool,
     area: Option<Rect>,
+    /// Windows on this monitor when the screen was frozen, front first.
+    windows: Vec<Rect>,
     history: History<List>,
     selected: Option<u32>,
     tool: Tool,
@@ -154,6 +178,7 @@ impl Editor {
             scale,
             reduce_motion: false,
             area: None,
+            windows: vec![],
             history: History::default(),
             selected: None,
             tool: Tool::Select,
@@ -169,6 +194,42 @@ impl Editor {
 
     pub fn area(&self) -> Option<Rect> {
         self.area
+    }
+    /// Without an area yet, a click selects the window under the pointer.
+    pub fn set_windows(&mut self, windows: Vec<Rect>) {
+        self.windows = windows;
+    }
+    pub fn window_at(&self, p: Point) -> Option<Rect> {
+        if self.area.is_some() || self.drag.as_ref().is_some_and(|d| !is_click(pixel(d.from, self.bounds), pixel(p, self.bounds))) {
+            return None;
+        }
+        self.windows.iter().find(|w| w.contains(p.x.floor() as i32, p.y.floor() as i32)).copied()
+    }
+    /// Selects an area directly. Does nothing once there is one.
+    pub fn choose(&mut self, area: Rect) -> bool {
+        let fits = area.x >= 0 && area.y >= 0 && area.w > 0 && area.h > 0 && area.right() <= self.bounds.0 as i32 && area.bottom() <= self.bounds.1 as i32;
+        let free = self.area.is_none() && self.drag.is_none();
+        if fits && free {
+            self.area = Some(area);
+        }
+        fits && free
+    }
+    /// Moves the selected object, or else the area, by whole pixels.
+    pub fn nudge(&mut self, dx: i32, dy: i32) {
+        if self.drag.is_some() {
+            return;
+        }
+        if let Some(o) = self.find(self.selected) {
+            let next = o.moved(dx as f64, dy as f64);
+            self.springs.clear();
+            self.commit(Rc::new(next));
+        } else if let Some(a) = self.area {
+            self.area = Some(move_rect(a, (0, 0), (dx, dy), self.bounds));
+        }
+    }
+    /// The number the next step gets.
+    fn next_step(&self) -> u32 {
+        self.objects().iter().filter_map(|o| if let Shape::Step { n, .. } = o.shape { Some(n) } else { None }).max().unwrap_or(0) + 1
     }
     pub fn tool(&self) -> Tool {
         self.tool
@@ -200,6 +261,9 @@ impl Editor {
     /// The area itself is being made, moved or resized.
     pub fn dragging_area(&self) -> bool {
         self.drag.as_ref().is_some_and(|d| d.area.is_some() || d.what == What::NewArea)
+    }
+    pub fn moving_area(&self) -> bool {
+        self.drag.as_ref().is_some_and(|d| d.what == What::MoveArea)
     }
     /// The finished objects, in their settled shapes. This is what gets exported.
     pub fn objects(&self) -> &List {
@@ -364,9 +428,14 @@ impl Editor {
             Kind::Arrow | Kind::Text => Shape::Arrow { start: p, tip: p, bend: DEFAULT_BEND },
             Kind::Rect => Shape::Rect(from_drag(px, px)),
             Kind::Pixelate => Shape::Pixelate(from_drag(px, px)),
+            Kind::Cover => Shape::Cover(from_drag(px, px)),
+            Kind::Step => Shape::Step { at: p, n: self.next_step() },
             Kind::Highlight => Shape::Highlight(vec![p]),
         };
         let o = Rc::new(Annotation { id: self.new_id(), color: style.color, width, shape });
+        if kind == Kind::Step {
+            self.draft = Some(o.clone()); // a click alone places it
+        }
         self.drag = Some(Drag { before: Some(o), ..drag(What::Draw) });
         Down::Taken
     }
@@ -400,6 +469,8 @@ impl Editor {
                 match &o.shape {
                     Shape::Rect(_) => self.draft = boxed(Shape::Rect),
                     Shape::Pixelate(_) => self.draft = boxed(Shape::Pixelate),
+                    Shape::Cover(_) => self.draft = boxed(Shape::Cover),
+                    Shape::Step { n, .. } => self.draft = Some(Rc::new(Annotation { shape: Shape::Step { at: p, n: *n }, ..(*o).clone() })),
                     Shape::Highlight(points) => {
                         if points.last().is_some_and(|l| l.distance(p) >= POINT_STEP * self.scale) {
                             let mut points = points.clone();
@@ -431,6 +502,10 @@ impl Editor {
 
     pub fn up(&mut self) {
         let (Some(drag), draft) = (self.drag.take(), self.draft.take()) else { return };
+        if drag.what == What::NewArea && self.area.is_none() {
+            // A click, not a drag: it keeps the old area, or takes the window under the pointer.
+            self.area = drag.area.or_else(|| self.window_at(drag.pointer));
+        }
         let Some(o) = draft else { return };
         let too_short = drag.what == What::Draw
             && match &o.shape {
@@ -679,7 +754,7 @@ mod tests {
     #[test]
     fn escape_drops_only_the_drag_and_clicks_draw_nothing() {
         let mut e = editor();
-        for kind in [Kind::Arrow, Kind::Rect, Kind::Highlight, Kind::Pixelate] {
+        for kind in [Kind::Arrow, Kind::Rect, Kind::Highlight, Kind::Pixelate, Kind::Cover] {
             e.set_tool(Tool::Draw(kind));
             e.down(pt(400.0, 300.0), false, false, &Mono);
             e.moved(pt(700.0, 500.0), false);
@@ -764,6 +839,71 @@ mod tests {
         e.down(pt(800.0, 600.0), false, false, &Mono);
         e.finish_typing();
         assert!(!e.can_undo());
+    }
+
+    #[test]
+    fn a_click_selects_the_window_in_front() {
+        let mut e = Editor::new((2400, 1440), 1.0, Styles::default());
+        let (front, back) = (Rect::new(100, 100, 300, 200), Rect::new(50, 50, 900, 700));
+        e.set_windows(vec![front, back]);
+        assert_eq!(e.window_at(pt(150.0, 150.0)), Some(front));
+        e.down(pt(500.0, 500.0), false, false, &Mono);
+        e.moved(pt(501.0, 501.0), false); // a hand is never perfectly still
+        e.up();
+        assert_eq!(e.area(), Some(back));
+        assert_eq!(e.window_at(pt(150.0, 150.0)), None, "only while there is no area");
+        let mut e = Editor::new((2400, 1440), 1.0, Styles::default());
+        e.set_windows(vec![front]);
+        drag(&mut e, (110.0, 110.0), (150.0, 160.0));
+        assert_eq!(e.area(), Some(Rect::new(110, 110, 41, 51)), "a drag still draws its own area");
+        assert!(!e.choose(front));
+        let mut e = Editor::new((300, 300), 1.0, Styles::default());
+        assert!(!e.choose(front) && e.choose(Rect::new(0, 0, 300, 300)));
+    }
+
+    #[test]
+    fn arrow_keys_move_the_object_or_the_area() {
+        let mut e = editor();
+        e.nudge(-1, 10);
+        assert_eq!(e.area(), Some(Rect::new(199, 160, 1701, 951)));
+        e.nudge(-5000, 0);
+        assert_eq!(e.area().unwrap().x, 0);
+        e.set_tool(Tool::Draw(Kind::Cover));
+        drag(&mut e, (300.0, 200.0), (400.0, 300.0));
+        e.nudge(1, 0);
+        assert_eq!(e.objects()[0].shape, Shape::Cover(Rect::new(301, 200, 101, 101)));
+        e.undo();
+        assert_eq!(e.objects()[0].shape, Shape::Cover(Rect::new(300, 200, 101, 101)));
+    }
+
+    #[test]
+    fn steps_count_up() {
+        let mut e = editor();
+        e.set_tool(Tool::Draw(Kind::Step));
+        let click = |e: &mut Editor, x: f64| {
+            e.down(pt(x, 500.0), false, false, &Mono);
+            e.up();
+        };
+        [300.0, 400.0, 500.0].into_iter().for_each(|x| click(&mut e, x));
+        let numbers = |e: &Editor| e.objects().iter().map(|o| if let Shape::Step { n, .. } = o.shape { n } else { 0 }).collect::<Vec<_>>();
+        assert_eq!(numbers(&e), [1, 2, 3]);
+        e.undo();
+        drag(&mut e, (600.0, 500.0), (650.0, 520.0));
+        assert_eq!(numbers(&e), [1, 2, 3], "undo gives the number back");
+        assert!(matches!(e.objects()[2].shape, Shape::Step { at, .. } if at == pt(650.0, 520.0)));
+        e.down(pt(700.0, 500.0), false, false, &Mono);
+        assert!(e.abort());
+        assert_eq!(numbers(&e).len(), 3);
+    }
+
+    #[test]
+    fn styles_of_an_older_version_are_kept() {
+        let old = r#"[{"color":15021099,"size":"l"},{"color":1,"size":"s"}]"#;
+        let s: Styles = serde_json::from_str(old).unwrap();
+        assert_eq!(s.0[0].size, StrokeSize::L);
+        assert_eq!(s.0[1], Styles::default().0[1], "an unknown colour gets the default");
+        assert_eq!(s.0[Kind::Cover as usize].color, COLORS[4]);
+        assert_eq!(serde_json::from_str::<Styles>(&serde_json::to_string(&s).unwrap()).unwrap(), s);
     }
 
     #[test]

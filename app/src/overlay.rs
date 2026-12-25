@@ -4,9 +4,10 @@ use crate::draw::{self, Cache};
 use crate::gfx::{self, Align, Canvas, Face, Gfx, Icon};
 use crate::theme::{Palette, ON_SCREEN};
 use crate::{capture, win};
+use snap_core::config::LastArea;
 use snap_core::editor::{Cursor, Down, Editor, Style, Styles, Tool, COLORS};
 use snap_core::layout::{self, Item, Toolbar};
-use snap_core::objects::{Area, Grip, Kind, List, Shape};
+use snap_core::objects::{Area, Grip, List, Shape};
 use snap_core::selection::{Handle, HANDLES};
 use snap_core::strings::Strings;
 use snap_core::text::TextEdit;
@@ -34,6 +35,10 @@ pub enum Action {
     Cancel,
     Copy,
     Save,
+    /// Straight into the chosen folder.
+    QuickSave,
+    /// Keep the image on screen, on top of all windows.
+    Pin,
 }
 
 /// Everything about the look that is the same on all monitors.
@@ -47,6 +52,7 @@ pub struct Look {
 pub struct Overlay {
     pub hwnd: HWND,
     pub frame: Rc<Frame>,
+    monitor: Rect,
     pub editor: Editor,
     scale: f64,
     g: Rc<Gfx>,
@@ -73,21 +79,42 @@ pub struct Session {
     /// The save dialog is open.
     pub busy: bool,
     before: HWND,
+    last: Option<LastArea>,
 }
 
 impl Session {
-    pub fn start(g: &Rc<Gfx>, look: Look, styles: Styles) -> std::result::Result<Self, String> {
+    /// `again` selects the last area at once.
+    pub fn start(g: &Rc<Gfx>, look: Look, styles: Styles, last: Option<LastArea>, again: bool) -> std::result::Result<Self, String> {
         let screens = capture::screens()?;
+        let windows = capture::windows();
         let frames = screens.monitors.iter().map(|m| capture::grab(*m)).collect::<std::result::Result<Vec<_>, _>>()?;
         let before = unsafe { GetForegroundWindow() };
-        let mut session = Self { overlays: vec![], look, busy: false, before };
+        let mut session = Self { overlays: vec![], look, busy: false, before, last };
         for (m, frame) in screens.monitors.iter().zip(frames) {
             session.overlays.push(Overlay::open(g, *m, frame, styles).map_err(|e| e.to_string())?);
         }
+        for o in &mut session.overlays {
+            o.editor.set_windows(windows.iter().filter_map(|w| w.within(o.monitor)).collect());
+        }
+        let chosen = if again { session.repeat() } else { None };
         for (i, o) in session.overlays.iter_mut().enumerate() {
-            o.show(&look, i == screens.active).map_err(|e| e.to_string())?;
+            o.show(&look, i == chosen.unwrap_or(screens.active)).map_err(|e| e.to_string())?;
         }
         Ok(session)
+    }
+
+    /// Selects the last area, if its monitor is still there. Returns that monitor.
+    fn repeat(&mut self) -> Option<usize> {
+        let last = self.last?;
+        if self.overlays.iter().any(|o| o.editor.area().is_some()) {
+            return None;
+        }
+        let i = self.overlays.iter().position(|o| o.monitor == last.monitor)?;
+        self.overlays[i].editor.choose(last.area).then_some(i)
+    }
+
+    pub fn selected(&self) -> Option<LastArea> {
+        self.overlays.iter().find_map(|o| Some(LastArea { monitor: o.monitor, area: o.editor.area()? }))
     }
 
     pub fn index(&self, hwnd: HWND) -> Option<usize> {
@@ -178,6 +205,11 @@ impl Session {
     }
 
     fn key(&mut self, i: usize, key: VIRTUAL_KEY, ctrl: bool, shift: bool, held: bool) -> Option<Action> {
+        // Enter without an area takes the last one.
+        if key == VK_RETURN && !held && !ctrl && self.repeat().is_some() {
+            self.overlays.iter_mut().for_each(Overlay::refresh);
+            return None;
+        }
         let o = &mut self.overlays[i];
         let free = o.editor.area().is_some() && !o.editor.dragging();
         match key {
@@ -194,7 +226,18 @@ impl Session {
                 o.refresh();
             }
             VK_RETURN if !held && !ctrl && free => return Some(Action::Copy),
-            VK_S if ctrl && !held && free => return Some(Action::Save),
+            VK_S if ctrl && !held && free => return Some(if shift { Action::QuickSave } else { Action::Save }),
+            VK_P if ctrl && !held && free => return Some(Action::Pin),
+            VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN if free => {
+                let far = if shift { 10 } else { 1 };
+                match key {
+                    VK_LEFT => o.editor.nudge(-far, 0),
+                    VK_RIGHT => o.editor.nudge(far, 0),
+                    VK_UP => o.editor.nudge(0, -far),
+                    _ => o.editor.nudge(0, far),
+                }
+                o.refresh();
+            }
             // Holding the key repeats these two.
             VK_Z if ctrl && free => return self.click(i, Item::Undo),
             VK_Y if ctrl && free => return self.click(i, Item::Redo),
@@ -208,6 +251,11 @@ impl Session {
                     return self.click(i, item);
                 }
             }
+            _ if free && !ctrl && !shift && !held && !win::pressed(VK_MENU) => {
+                if let Some(tool) = u8::try_from(key.0).ok().and_then(|k| layout::tool_for_key(k as char)) {
+                    return self.click(i, Item::Tool(tool));
+                }
+            }
             _ => {}
         }
         None
@@ -218,8 +266,8 @@ impl Session {
         let style = o.editor.style();
         match item {
             Item::Tool(t) => o.editor.set_tool(t),
-            Item::Color(c) if o.editor.kind() != Kind::Pixelate => o.editor.set_style(Style { color: COLORS[c], ..style }),
-            Item::Size(size) => o.editor.set_style(Style { size, ..style }),
+            Item::Color(c) if o.editor.kind().has_color() => o.editor.set_style(Style { color: COLORS[c], ..style }),
+            Item::Size(size) if o.editor.kind().has_size() => o.editor.set_style(Style { size, ..style }),
             Item::Undo | Item::Redo => {
                 o.editor.finish_typing();
                 if item == Item::Undo {
@@ -228,7 +276,7 @@ impl Session {
                     o.editor.redo()
                 }
             }
-            Item::Copy | Item::Save => {
+            Item::Copy | Item::Save | Item::Pin => {
                 o.editor.finish_typing();
             }
             _ => {}
@@ -238,6 +286,7 @@ impl Session {
         match item {
             Item::Copy => Some(Action::Copy),
             Item::Save => Some(Action::Save),
+            Item::Pin => Some(Action::Pin),
             Item::Cancel => Some(Action::Cancel),
             _ => None,
         }
@@ -292,6 +341,7 @@ impl Overlay {
         Ok(Self {
             hwnd,
             frame: Rc::new(frame),
+            monitor: m,
             editor,
             scale,
             g: g.clone(),
@@ -413,6 +463,8 @@ impl Overlay {
         }
         if self.editor.moved(p, shift) {
             self.refresh();
+        } else if self.editor.area().is_none() {
+            win::redraw(self.hwnd); // the marked window and the magnifier follow the pointer
         }
         let hover = if self.editor.dragging() { None } else { self.bar.as_ref().and_then(|b| b.at(p)) };
         if hover != self.hover {
@@ -468,7 +520,8 @@ impl Overlay {
         match item {
             Item::Undo => self.editor.can_undo(),
             Item::Redo => self.editor.can_redo(),
-            Item::Color(_) => self.editor.kind() != Kind::Pixelate,
+            Item::Color(_) => self.editor.kind().has_color(),
+            Item::Size(_) => self.editor.kind().has_size(),
             Item::Divider => false,
             _ => true,
         }
@@ -622,17 +675,18 @@ impl Overlay {
         c.draw_image(image, Area::new(0.0, 0.0, w, h));
         let Some(rect) = self.editor.area() else {
             self.bar = None;
-            return c.fill(Area::new(0.0, 0.0, w, h), 0, 0.45);
+            match self.editor.window_at(self.pointer).map(Area::from) {
+                Some(window) => {
+                    self.dim_around(c, window)?;
+                    let line = (2.0 * s).round();
+                    c.border(window, ON_SCREEN, 1.0, line)?;
+                }
+                None => c.fill(Area::new(0.0, 0.0, w, h), 0, 0.45)?,
+            }
+            return self.lens(c, image, look);
         };
         let area = Area::from(rect);
-        for a in [
-            Area::new(0.0, 0.0, w, area.y),
-            Area::new(0.0, area.bottom(), w, h - area.bottom()),
-            Area::new(0.0, area.y, area.x, area.h),
-            Area::new(area.right(), area.y, w - area.right(), area.h),
-        ] {
-            c.fill(a, 0, 0.45)?;
-        }
+        self.dim_around(c, area)?;
         let line = s.round().max(1.0);
         c.border(area.grown(2.0 * line), 0, 0.35, line)?;
         c.border(area.grown(line), ON_SCREEN, 1.0, line)?;
@@ -662,12 +716,67 @@ impl Overlay {
         let at = layout::place_label(area, (width.ceil(), (24.0 * s).ceil()), (w, h), s, look.rtl, self.bar.as_ref().map(|b| b.area));
         self.chip(c, at, &size, colors.surface, colors.fg, colors.border, false)?;
         self.tooltip(c, look)?;
+        if self.editor.dragging_area() && !self.editor.moving_area() {
+            self.lens(c, image, look)?;
+        }
         if let Some(e) = self.error {
             let width = c.g.text_width(e, 13.0 * s, true) + 40.0 * s;
             let at = Area::new((w - width) / 2.0, 24.0 * s, width, 40.0 * s);
             self.chip(c, at, e, colors.danger_soft, colors.danger, colors.danger, look.rtl)?;
         }
         Ok(())
+    }
+
+    fn dim_around(&self, c: &Canvas, a: Area) -> Result<()> {
+        let (w, h) = self.screen();
+        for part in [
+            Area::new(0.0, 0.0, w, a.y),
+            Area::new(0.0, a.bottom(), w, h - a.bottom()),
+            Area::new(0.0, a.y, a.x, a.h),
+            Area::new(a.right(), a.y, w - a.right(), a.h),
+        ] {
+            c.fill(part, 0, 0.45)?;
+        }
+        Ok(())
+    }
+
+    /// Enlarged pixels around the pointer, with the exact place and colour of the middle one.
+    fn lens(&self, c: &Canvas, image: &ID2D1Bitmap, look: &Look) -> Result<()> {
+        const PIXELS: f64 = 15.0;
+        let (w, h) = self.screen();
+        let p = self.pointer;
+        if p.x < 0.0 || p.y < 0.0 || p.x >= w || p.y >= h {
+            return Ok(());
+        }
+        let (s, colors) = (self.scale, &look.colors);
+        let zoom = (8.0 * s).round();
+        let (side, info) = (PIXELS * zoom, (42.0 * s).round());
+        let a = layout::place_lens(p, (side, side + info), (w, h), s);
+        c.shadow(a, 4.0 * s, s)?;
+        c.fill(a, colors.surface, 1.0)?;
+        let (x, y) = (p.x.floor(), p.y.floor());
+        let half = (PIXELS / 2.0).floor();
+        let view = Area::new(a.x.round(), a.y.round(), side, side);
+        c.clipped(view, || {
+            c.fill(view, 0, 1.0)?; // beyond the screen's edge
+            // The whole pixels that exist, each at its own place.
+            let from = Area::new((x - half).max(0.0), (y - half).max(0.0), 0.0, 0.0);
+            let (right, bottom) = ((x + half + 1.0).min(w), (y + half + 1.0).min(h));
+            let from = Area::new(from.x, from.y, right - from.x, bottom - from.y);
+            let to = Area::new(view.x + (from.x - x + half) * zoom, view.y + (from.y - y + half) * zoom, from.w * zoom, from.h * zoom);
+            c.draw_part(image, from, to);
+            let middle = Area::new(view.x + half * zoom, view.y + half * zoom, zoom, zoom);
+            c.border(middle.grown(s), 0, 1.0, s)?;
+            c.border(middle, 0xffffff, 1.0, s)
+        })?;
+        c.border(a.grown(s), colors.border_strong, 1.0, s)?;
+        let i = (y as usize * self.frame.width as usize + x as usize) * 4;
+        let rgb = &self.frame.rgba[i..i + 3];
+        let hex = format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2]);
+        let line = |i: f64| Area::new(a.x, view.bottom() + 3.0 * s + i * 18.0 * s, a.w, 18.0 * s);
+        let face = |bold| Face { size: 11.5 * s, bold, align: Align::Center, rtl: false, wrap: false };
+        c.text(&format!("{x}, {y}"), line(0.0), face(false), colors.muted)?;
+        c.text(&hex, line(1.0), face(true), colors.fg)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -778,13 +887,14 @@ impl Overlay {
         let (s, t) = (self.scale, look.strings);
         let text = match item {
             Item::Tool(Tool::Select) => t.select,
-            Item::Tool(Tool::Draw(k)) => [t.arrow, t.text, t.rect, t.highlight, t.pixelate][k as usize],
+            Item::Tool(Tool::Draw(k)) => [t.arrow, t.text, t.rect, t.highlight, t.pixelate, t.cover, t.step][k as usize],
             Item::Color(_) => t.color,
             Item::Size(z) => [t.small, t.medium, t.large][z as usize],
             Item::Undo => t.undo,
             Item::Redo => t.redo,
             Item::Copy => t.copy,
             Item::Save => t.save,
+            Item::Pin => t.pin,
             Item::Cancel => t.cancel,
             Item::Divider => return Ok(()),
         };

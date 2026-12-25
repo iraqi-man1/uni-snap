@@ -50,10 +50,13 @@ pub enum IconOf {
     Rect,
     Highlight,
     Pixelate,
+    Cover,
+    Step,
     Undo,
     Redo,
     Copy,
     Save,
+    Pin,
     Cancel,
 }
 
@@ -66,10 +69,13 @@ impl Icon {
             Item::Tool(Tool::Draw(Kind::Rect)) => IconOf::Rect,
             Item::Tool(Tool::Draw(Kind::Highlight)) => IconOf::Highlight,
             Item::Tool(Tool::Draw(Kind::Pixelate)) => IconOf::Pixelate,
+            Item::Tool(Tool::Draw(Kind::Cover)) => IconOf::Cover,
+            Item::Tool(Tool::Draw(Kind::Step)) => IconOf::Step,
             Item::Undo => IconOf::Undo,
             Item::Redo => IconOf::Redo,
             Item::Copy => IconOf::Copy,
             Item::Save => IconOf::Save,
+            Item::Pin => IconOf::Pin,
             Item::Cancel => IconOf::Cancel,
             _ => return None,
         }))
@@ -85,6 +91,10 @@ impl Icon {
             Icon::Item(IconOf::Rect) => SQUARE,
             Icon::Item(IconOf::Highlight) => "m9 11-6 6v3h9l3-3m7-5-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4",
             Icon::Item(IconOf::Pixelate) => "M12 3v18M3 12h18M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z",
+            // An eye crossed out, a one in a circle, and a pin.
+            Icon::Item(IconOf::Cover) => "M2.500 12C4.500 8 8 5.500 12 5.500C16 5.500 19.500 8 21.500 12C19.500 16 16 18.500 12 18.500C8 18.500 4.500 16 2.500 12zM9 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0M4 20 20 4",
+            Icon::Item(IconOf::Step) => "M2 12a10 10 0 1 0 20 0 10 10 0 1 0-20 0M10 9l2.500-2v10M10 17h5",
+            Icon::Item(IconOf::Pin) => "M12 17v5M9 10.760a2 2 0 0 1-1.110 1.790l-1.780.9A2 2 0 0 0 5 15.240V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.110-1.790l-1.780-.9A2 2 0 0 1 15 10.760V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z",
             Icon::Item(IconOf::Undo) => "M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5 5.5 5.5 0 0 1-5.5 5.5H11",
             Icon::Item(IconOf::Redo) => "m15 14 5-5-5-5M20 9H9.5A5.5 5.5 0 0 0 4 14.5 5.5 5.5 0 0 0 9.5 20H13",
             Icon::Item(IconOf::Copy) => "M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2zM4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2",
@@ -101,6 +111,7 @@ impl Icon {
 pub enum Align {
     Start,
     Center,
+    End,
 }
 
 /// How a piece of interface text looks.
@@ -484,6 +495,7 @@ impl<'a> Canvas<'a> {
             layout.SetTextAlignment(match face.align {
                 Align::Start => DWRITE_TEXT_ALIGNMENT_LEADING,
                 Align::Center => DWRITE_TEXT_ALIGNMENT_CENTER,
+                Align::End => DWRITE_TEXT_ALIGNMENT_TRAILING,
             })?;
             layout.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
             if !face.wrap {
@@ -515,6 +527,13 @@ impl<'a> Canvas<'a> {
     /// Without smoothing: blocks stay blocks, and pixels stay pixels.
     pub fn draw_image(&self, image: &ID2D1Bitmap, to: Area) {
         unsafe { self.target.DrawBitmap(image, Some(&rect(to)), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, None) };
+    }
+}
+
+impl Canvas<'_> {
+    /// Part of an image, enlarged without smoothing.
+    pub fn draw_part(&self, image: &ID2D1Bitmap, from: Area, to: Area) {
+        unsafe { self.target.DrawBitmap(image, Some(&rect(to)), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, Some(&rect(from))) };
     }
 }
 

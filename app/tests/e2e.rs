@@ -234,6 +234,11 @@ mod run {
             press(&[VK_CONTROL, VK_MENU, VK_S]);
             wait("overlay to appear", out, || self.overlay().then_some(()));
             let took = t.elapsed().as_millis();
+            // Until it also has the keyboard.
+            wait("overlay to be in front", out, || {
+                let front = unsafe { GetForegroundWindow() };
+                self.windows().iter().any(|(h, _)| *h == front).then_some(())
+            });
             ms(250);
             took
         }
@@ -451,10 +456,85 @@ mod run {
         let differ = pairs.filter(|(i, (a, b))| !label(*i) && (0..3).any(|c| a[c].abs_diff(b[c]) > 60)).count();
         assert!(differ < 400, "the copy differs from the screen in {differ} pixels");
 
+        // A click takes the window under the pointer (here the pattern), Enter repeats the last area.
+        app.capture(out);
+        go((500, 400));
+        ms(200);
+        out.shot(&format!("window-{percent}"));
+        click((500, 400));
+        press(&[VK_RETURN]);
+        app.clean(out);
+        exact(&clipboard(), whole, "the clicked window");
+        app.capture(out);
+        drag(a, b);
+        press(&[VK_RETURN]);
+        app.clean(out);
+        app.capture(out);
+        press(&[VK_RETURN]);
+        ms(400);
+        press(&[VK_RETURN]);
+        app.clean(out);
+        exact(&clipboard(), area, "the repeated area");
+
+        // Tools by key, moving by arrow key, and the quick save.
+        app.capture(out);
+        drag(a, b);
+        press(&[VK_C]);
+        drag((a.0 + 100, a.1 + 100), (a.0 + 299, a.1 + 199));
+        press(&[VK_RIGHT]);
+        press(&[VK_N]);
+        [500, 600].into_iter().for_each(|x| click((a.0 + x, a.1 + 150)));
+        ms(200);
+        out.shot(&format!("cover-{percent}"));
+        press(&[VK_CONTROL, VK_SHIFT, VK_S]);
+        app.clean(out);
+        let saved: Vec<_> = std::fs::read_dir(quick()).unwrap().map(|f| f.unwrap().path()).collect();
+        assert_eq!(saved.len(), 1, "one quick save: {saved:?}");
+        let got = read_png(&saved[0]);
+        std::fs::remove_file(&saved[0]).unwrap();
+        let mut left = got.clone();
+        for y in 100..200 {
+            for x in 101..301 {
+                assert_eq!(at(&got, x, y), [0x15, 0x18, 0x1e], "covered pixel {x},{y}");
+            }
+        }
+        let mut wipe = |x0: i32, y0: i32, x1: i32, y1: i32| {
+            for (x, y) in (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y))) {
+                let i = (y as usize * left.width as usize + x as usize) * 4;
+                left.rgba[i..i + 3].copy_from_slice(&wanted(x + area.x, y + area.y));
+            }
+        };
+        wipe(101, 100, 301, 200);
+        let r = (17.0 * s + 2.0) as i32;
+        for x in [500, 600] {
+            assert_ne!(at(&got, x - r / 2, 150), wanted(x - r / 2 + area.x, 150 + area.y), "a numbered circle at {x}");
+            wipe(x - r, 150 - r, x + r, 150 + r);
+        }
+        exact(&left, area, "beside the cover and the numbers");
+
+        // A pinned image lies exactly where it was taken from.
+        app.capture(out);
+        drag(a, b);
+        press(&[VK_CONTROL, VK_P]);
+        wait("the pinned image alone", out, || (app.windows().len() == 1 && !app.overlay()).then_some(()));
+        let r = app.windows()[0].1;
+        assert_eq!((r.left, r.top, r.right, r.bottom), (area.x, area.y, area.right(), area.bottom()), "place of the pinned image");
+        drag((700, 500), (760, 540));
+        let r = app.windows()[0].1;
+        assert!((r.left - area.x - 60).abs() <= 6 && (r.top - area.y - 40).abs() <= 6, "the pinned image moves with the mouse: {r:?}");
+        out.shot(&format!("pin-{percent}"));
+        press(&[VK_ESCAPE]);
+        app.clean(out);
+
         app.capture(out);
         press(&[VK_ESCAPE]);
         app.clean(out);
         println!("ok  {w}x{h} at {percent}%: copy and save are exact, every tool is in place; opened in {opened} ms");
+    }
+
+    /// Where the test lets the quick save put its files.
+    fn quick() -> PathBuf {
+        std::env::temp_dir().join("uni-snap-e2e")
     }
 
     fn read_png(file: &Path) -> Frame {
@@ -526,6 +606,10 @@ mod run {
         let folder = PathBuf::from(std::env::var_os("APPDATA").unwrap()).join("iq.unitoolapp.snap");
         settings(&folder, &out);
 
+        let _ = std::fs::remove_dir_all(quick());
+        let file = folder.join("config.json");
+        let config = Config { save_folder: quick().display().to_string(), ..Config::parse(&std::fs::read_to_string(&file).unwrap()) };
+        std::fs::write(&file, config.to_json()).unwrap();
         let app = App::start();
         ms(1500);
         assert!(app.windows().is_empty(), "only the tray icon");

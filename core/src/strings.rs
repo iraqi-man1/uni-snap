@@ -14,6 +14,7 @@ macro_rules! strings {
 
 strings! {
     tray_capture: "التقاط الشاشة", "Capture screen";
+    tray_again: "إعادة آخر منطقة", "Capture last area again";
     tray_settings: "الإعدادات…", "Settings…";
     tray_update: "يوجد تحديث…", "Update available…";
     tray_quit: "إنهاء", "Quit";
@@ -21,12 +22,14 @@ strings! {
     copy_failed: "تعذّر النسخ.", "Could not copy.";
     save_failed: "تعذّر الحفظ.", "Could not save.";
 
-    select: "تحديد وتحريك", "Select and move";
-    arrow: "سهم", "Arrow";
-    text: "نص", "Text";
-    rect: "مستطيل", "Rectangle";
-    highlight: "قلم تمييز", "Highlighter";
-    pixelate: "تمويه", "Pixelate";
+    select: "تحديد وتحريك (V)", "Select and move (V)";
+    arrow: "سهم (A)", "Arrow (A)";
+    text: "نص (T)", "Text (T)";
+    rect: "مستطيل (R)", "Rectangle (R)";
+    highlight: "قلم تمييز (H)", "Highlighter (H)";
+    pixelate: "تمويه (P)", "Pixelate (P)";
+    cover: "تغطية كاملة (C)", "Cover completely (C)";
+    step: "رقم خطوة (N)", "Step number (N)";
     color: "اللون", "Color";
     small: "صغير", "Small";
     medium: "متوسط", "Medium";
@@ -34,7 +37,8 @@ strings! {
     undo: "تراجع (Ctrl+Z)", "Undo (Ctrl+Z)";
     redo: "إعادة (Ctrl+Y)", "Redo (Ctrl+Y)";
     copy: "نسخ (Enter)", "Copy (Enter)";
-    save: "حفظ PNG (Ctrl+S)", "Save PNG (Ctrl+S)";
+    save: "حفظ (Ctrl+S)، حفظ سريع (Ctrl+Shift+S)", "Save (Ctrl+S), quick save (Ctrl+Shift+S)";
+    pin: "تثبيت فوق النوافذ (Ctrl+P)", "Pin on top (Ctrl+P)";
     cancel: "إلغاء (Esc)", "Cancel (Esc)";
 
     hotkey_title: "اختصار الالتقاط", "Capture shortcut";
@@ -55,6 +59,10 @@ strings! {
     dark: "داكن", "Dark";
     system: "تلقائي", "System";
     autostart: "التشغيل مع ويندوز", "Start with Windows";
+
+    folder: "الحفظ السريع", "Quick save";
+    folder_change: "تغيير", "Change";
+    folder_default: "الصور ← Uni Snap", "Pictures → Uni Snap";
 
     updates: "التحديثات", "Updates";
     version: "الإصدار {v}", "Version {v}";

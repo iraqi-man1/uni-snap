@@ -13,7 +13,7 @@ use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::ID2D1HwndRenderTarget;
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, ValidateRect, MONITORINFO, MONITOR_DEFAULTTOPRIMARY};
-use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow};
+use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -30,6 +30,7 @@ pub enum Wish {
     Lang(Lang),
     Theme(Theme),
     Autostart(bool),
+    ChooseFolder,
     AutoUpdate(bool),
     CheckUpdates,
     InstallUpdate,
@@ -63,6 +64,13 @@ enum Problem {
     Invalid,
 }
 
+/// The primary monitor without its taskbar.
+fn work_area() -> RECT {
+    let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    let _ = unsafe { GetMonitorInfoW(MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY), &mut info) };
+    info.rcWork
+}
+
 impl Settings {
     pub fn open(g: &Rc<Gfx>, facts: &Facts) -> Result<Self> {
         let hwnd = win::create(CLASS, "Uni Snap", WINDOW_EX_STYLE(0), STYLE, Rect::new(0, 0, 100, 100))?;
@@ -85,7 +93,11 @@ impl Settings {
     /// Fits the window to its contents. Call after anything that can change them.
     pub fn arrange(&mut self, facts: &Facts, center: bool) {
         let dpi = unsafe { GetDpiForWindow(self.hwnd) }.max(96);
-        self.scale = dpi as f64 / 96.0;
+        let work = work_area();
+        // A small screen with a large scale has no room for the window at full size.
+        let title = unsafe { GetSystemMetricsForDpi(SM_CYCAPTION, dpi) } as f64 + 16.0;
+        let full = layout::settings(1.0, false, true).1;
+        self.scale = (dpi as f64 / 96.0).min(((work.bottom - work.top) as f64 - title) / full);
         let dark = BOOL::from(facts.look.colors.dark);
         let _ = unsafe { DwmSetWindowAttribute(self.hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const _ as _, 4) };
         let (parts, height) = layout::settings(self.scale, facts.look.rtl, self.message(facts).is_some());
@@ -94,9 +106,6 @@ impl Settings {
         unsafe {
             let _ = AdjustWindowRectExForDpi(&mut r, STYLE, false, WINDOW_EX_STYLE(0), dpi);
             let (w, h) = (r.right - r.left, r.bottom - r.top);
-            let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-            let _ = GetMonitorInfoW(MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY), &mut info);
-            let work = info.rcWork;
             let (x, y) = ((work.left + work.right - w) / 2, ((work.top + work.bottom - h) / 2).max(work.top));
             let flags = if center { SWP_NOZORDER } else { SWP_NOZORDER | SWP_NOMOVE | SWP_NOACTIVATE };
             let _ = SetWindowPos(self.hwnd, None, x, y, w, h, flags);
@@ -252,6 +261,7 @@ impl Settings {
             Part::Lang(l) => Wish::Lang(l),
             Part::Theme(t) => Wish::Theme(t),
             Part::Autostart => Wish::Autostart(!facts.autostart),
+            Part::FolderButton => Wish::ChooseFolder,
             Part::AutoUpdate => Wish::AutoUpdate(!facts.config.auto_update),
             Part::UpdateButton => match facts.update {
                 State::Checking | State::Downloading | State::Installing => return None,
@@ -359,6 +369,14 @@ impl Settings {
                     };
                     segment(a, part, text, config.theme == x)?;
                 }
+                Part::FolderLabel => c.text(t.folder, *a, face(13.5, false, Align::Start), colors.fg)?,
+                Part::Folder => {
+                    // The end of a path says more than its beginning.
+                    let name = std::path::Path::new(&config.save_folder).file_name().map(|n| n.to_string_lossy().into_owned());
+                    let text = if config.save_folder.is_empty() { t.folder_default.into() } else { name.unwrap_or(config.save_folder.clone()) };
+                    c.clipped(*a, || c.text(&text, *a, face(12.5, false, Align::End), colors.muted))?;
+                }
+                Part::FolderButton => button(a, part, t.folder_change, false, true)?,
                 Part::Autostart => switch(a, facts.autostart)?,
                 Part::AutoUpdate => switch(a, config.auto_update)?,
                 Part::UpdateButton => {

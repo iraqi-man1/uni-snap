@@ -13,7 +13,13 @@ Everything stays on the device: no uploads, accounts or telemetry. A screenshot 
 |---|---|
 | Ctrl+Alt+S | Start a capture, or end the open one (can be changed in Settings) |
 | Enter | Copy |
+| Click a window | Select it, instead of dragging an area |
+| Enter, before an area is selected | Take the last area again |
 | Ctrl+S | Save as PNG |
+| Ctrl+Shift+S | Save straight into the folder chosen in Settings |
+| Ctrl+P | Pin the image on top of all windows (Esc closes it) |
+| V A T R H N P C | Select, arrow, text, rectangle, highlighter, number, pixelate, cover |
+| Arrow keys (Shift: 10 pixels) | Move the selected object, or the area |
 | Esc | Drop the drag in progress, or cancel the capture |
 | Ctrl+Z, Ctrl+Y | Undo, redo |
 | Delete | Remove the selected object |

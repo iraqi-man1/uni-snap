@@ -9,6 +9,7 @@ mod draw;
 mod export;
 mod gfx;
 mod overlay;
+mod pin;
 mod settings;
 mod store;
 mod theme;
@@ -19,7 +20,7 @@ mod win;
 use overlay::{Action, Look, Session};
 use settings::{Facts, Settings, Wish};
 use snap_core::config::key_code;
-use snap_core::{strings, Config, Lang, Theme};
+use snap_core::{strings, Config, Lang, Rect, Theme};
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -48,6 +49,7 @@ struct App {
     gfx: Rc<gfx::Gfx>,
     config: Config,
     session: Option<Session>,
+    pins: Vec<pin::Pin>,
     settings: Option<Settings>,
     hotkey_on: bool,
     autostart: bool,
@@ -119,10 +121,15 @@ impl App {
 
     /// The hotkey starts a capture, or ends the one on screen.
     fn toggle_capture(&mut self) {
+        self.capture(false);
+    }
+
+    /// `again` selects the last area at once.
+    fn capture(&mut self, again: bool) {
         match &self.session {
             Some(s) if s.busy => {}
             Some(_) => self.act(Action::Cancel),
-            None => match Session::start(&self.gfx, self.look(), self.config.styles) {
+            None => match Session::start(&self.gfx, self.look(), self.config.styles, self.config.last_area, again) {
                 Ok(s) => self.session = Some(s),
                 Err(e) => {
                     let text = format!("{}\n\n{e}", self.look().strings.capture_failed);
@@ -143,6 +150,11 @@ impl App {
             return self.end_capture();
         }
         let Some((hwnd, frame, area, list)) = session.result() else { return };
+        let selected = session.selected();
+        if selected != self.config.last_area {
+            self.config.last_area = selected;
+            store::save(&self.config);
+        }
         let image = draw::flatten(&self.gfx, &frame, area, &list);
         if action == Action::Copy {
             match image.and_then(export::copy) {
@@ -152,6 +164,29 @@ impl App {
                     self.session.iter_mut().for_each(|s| s.fail(text));
                 }
             }
+            return;
+        }
+        if action == Action::QuickSave {
+            let folder = store::quick_folder(&self.config);
+            let done = image.and_then(|image| {
+                std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+                let name = snap_core::name::free_name(&file_name(), |n| folder.join(n).exists());
+                export::save_png(&image, &folder.join(name))
+            });
+            match done {
+                Ok(()) => self.end_capture(),
+                Err(_) => self.fail_save(),
+            }
+            return;
+        }
+        if action == Action::Pin {
+            let at = selected.map_or(area, |l| Rect { x: l.monitor.x + area.x, y: l.monitor.y + area.y, ..area });
+            let Ok(image) = image else { return self.fail_save() };
+            self.end_capture();
+            // After the capture has closed: that brings the previous window to the front again.
+            win::later(self.main, move || {
+                with(|app| app.pins.extend(pin::Pin::open(&app.gfx, image, at).ok()));
+            });
             return;
         }
         session.busy = true;
@@ -173,6 +208,11 @@ impl App {
                 }
             });
         });
+    }
+
+    fn fail_save(&mut self) {
+        let text = self.look().strings.save_failed;
+        self.session.iter_mut().for_each(|s| s.fail(text));
     }
 
     fn end_capture(&mut self) {
@@ -215,6 +255,19 @@ impl App {
                 autostart::set(on);
                 self.config.autostart_decided = true;
                 self.autostart = autostart::is_on();
+            }
+            Wish::ChooseFolder => {
+                let Some(owner) = self.settings.as_ref().map(|s| s.hwnd) else { return };
+                win::later(self.main, move || {
+                    if let Ok(Some(folder)) = ask_for_folder(owner) {
+                        with(|app| {
+                            app.config.save_folder = folder.display().to_string();
+                            store::save(&app.config);
+                            app.refresh_settings();
+                        });
+                    }
+                });
+                return;
             }
             Wish::AutoUpdate(on) => {
                 self.config.auto_update = on;
@@ -267,10 +320,36 @@ impl App {
     }
 }
 
+fn file_name() -> String {
+    let t = unsafe { GetLocalTime() };
+    snap_core::name::default_file_name(t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
+}
+
+/// Shows a file dialog. None when the user closed it.
+unsafe fn answer(dialog: &IFileDialog, owner: HWND) -> windows::core::Result<Option<PathBuf>> {
+    unsafe {
+        match dialog.Show(Some(owner)) {
+            Err(e) if e.code() == ERROR_CANCELLED.to_hresult() => return Ok(None),
+            other => other?,
+        }
+        let path = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+        let text = path.to_string();
+        CoTaskMemFree(Some(path.0 as _));
+        Ok(Some(PathBuf::from(text?)))
+    }
+}
+
+fn ask_for_folder(owner: HWND) -> windows::core::Result<Option<PathBuf>> {
+    unsafe {
+        let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+        dialog.SetOptions(dialog.GetOptions()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)?;
+        answer(&dialog, owner)
+    }
+}
+
 /// Windows' own save dialog. None when the user closed it.
 fn ask_for_file(owner: HWND) -> Result<Option<PathBuf>, String> {
-    let t = unsafe { GetLocalTime() };
-    let name = snap_core::name::default_file_name(t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+    let name = file_name();
     let ask = || -> windows::core::Result<Option<PathBuf>> {
         unsafe {
             let dialog: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)?;
@@ -278,14 +357,7 @@ fn ask_for_file(owner: HWND) -> Result<Option<PathBuf>, String> {
             dialog.SetDefaultExtension(w!("png"))?;
             dialog.SetFileName(&HSTRING::from(name.as_str()))?;
             dialog.SetOptions(dialog.GetOptions()? | FOS_OVERWRITEPROMPT | FOS_FORCEFILESYSTEM)?;
-            match dialog.Show(Some(owner)) {
-                Err(e) if e.code() == ERROR_CANCELLED.to_hresult() => return Ok(None),
-                other => other?,
-            }
-            let path = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
-            let text = path.to_string();
-            CoTaskMemFree(Some(path.0 as _));
-            Ok(Some(PathBuf::from(text?)))
+            answer(&dialog, owner)
         }
     };
     ask().map_err(|e| e.to_string())
@@ -293,11 +365,16 @@ fn ask_for_file(owner: HWND) -> Result<Option<PathBuf>, String> {
 
 /// Opens the tray menu. Runs outside the app's state, because the menu handles messages itself.
 fn tray_menu() {
-    let Some((main, look, update)) = with(|a| (a.main, a.look(), matches!(a.update, update::State::Available(_)))) else { return };
-    match tray::menu(main, look.strings, look.rtl, update) {
+    let state = with(|a| (a.main, a.look(), matches!(a.update, update::State::Available(_)), a.config.last_area.is_some()));
+    let Some((main, look, update, again)) = state else { return };
+    match tray::menu(main, look.strings, look.rtl, update, again) {
         Some(tray::Choice::Capture) => {
             std::thread::sleep(MENU_FADE);
             with(App::toggle_capture);
+        }
+        Some(tray::Choice::Again) => {
+            std::thread::sleep(MENU_FADE);
+            with(|a| a.capture(true));
         }
         Some(tray::Choice::Settings) => {
             with(App::open_settings);
@@ -378,6 +455,19 @@ unsafe extern "system" fn settings_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
     handled.flatten().unwrap_or_else(|| unsafe { DefWindowProcW(hwnd, msg, wp, lp) })
 }
 
+unsafe extern "system" fn pin_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let handled = with(|a| {
+        let i = a.pins.iter().position(|p| p.hwnd == hwnd)?;
+        let (result, close) = a.pins[i].message(msg, wp, lp);
+        if close {
+            let p = a.pins.remove(i);
+            win::later(a.main, move || p.close());
+        }
+        result
+    });
+    handled.flatten().unwrap_or_else(|| unsafe { DefWindowProcW(hwnd, msg, wp, lp) })
+}
+
 fn main() {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -393,6 +483,7 @@ fn main() {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         win::register(MAIN_CLASS, main_proc, WNDCLASS_STYLES(0));
         win::register(overlay::CLASS, overlay_proc, CS_DBLCLKS);
+        win::register(pin::CLASS, pin_proc, CS_DBLCLKS);
         win::register(settings::CLASS, settings_proc, WNDCLASS_STYLES(0));
 
         // Never shown. It owns the tray icon and the hotkey, and hears about system changes.
@@ -408,6 +499,7 @@ fn main() {
             gfx,
             config: stored.unwrap_or_default(),
             session: None,
+            pins: vec![],
             settings: None,
             hotkey_on: false,
             autostart: false,

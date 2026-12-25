@@ -2,7 +2,7 @@
 //! Sizes are written for 100% and multiplied by the scale. Arabic mirrors left and right.
 use crate::config::{Lang, Theme};
 use crate::editor::{StrokeSize, Tool, COLORS, SIZES};
-use crate::objects::{Area, KINDS};
+use crate::objects::{Area, Kind};
 
 pub const GAP: f64 = 10.0;
 pub const MARGIN: f64 = 8.0;
@@ -21,6 +21,7 @@ pub enum Item {
     Redo,
     Copy,
     Save,
+    Pin,
     Cancel,
     Divider,
 }
@@ -31,13 +32,30 @@ pub struct Toolbar {
     pub items: Vec<(Item, Area)>,
 }
 
+/// The drawing tools as they stand in the toolbar, each with its key.
+pub const TOOLS: [(Kind, char); 7] = [
+    (Kind::Arrow, 'A'),
+    (Kind::Text, 'T'),
+    (Kind::Rect, 'R'),
+    (Kind::Highlight, 'H'),
+    (Kind::Step, 'N'),
+    (Kind::Pixelate, 'P'),
+    (Kind::Cover, 'C'),
+];
+pub const SELECT_KEY: char = 'V';
+
+pub fn tool_for_key(key: char) -> Option<Tool> {
+    let drawing = TOOLS.iter().find(|(_, k)| *k == key).map(|(t, _)| Tool::Draw(*t));
+    drawing.or((key == SELECT_KEY).then_some(Tool::Select))
+}
+
 fn groups() -> [Vec<Item>; 5] {
     [
-        std::iter::once(Tool::Select).chain(KINDS.map(Tool::Draw)).map(Item::Tool).collect(),
+        std::iter::once(Tool::Select).chain(TOOLS.map(|(k, _)| Tool::Draw(k))).map(Item::Tool).collect(),
         (0..COLORS.len()).map(Item::Color).collect(),
         SIZES.map(Item::Size).to_vec(),
         vec![Item::Undo, Item::Redo],
-        vec![Item::Copy, Item::Save, Item::Cancel],
+        vec![Item::Copy, Item::Save, Item::Pin, Item::Cancel],
     ]
 }
 
@@ -122,6 +140,13 @@ pub fn place_label(sel: Area, size: (f64, f64), screen: (f64, f64), scale: f64, 
     Area::new(x, y, w, h)
 }
 
+/// The magnifier: beside the pointer, on the side with room.
+pub fn place_lens(p: crate::Point, size: (f64, f64), screen: (f64, f64), scale: f64) -> Area {
+    let away = 22.0 * scale;
+    let side = |v: f64, size: f64, max: f64| if v + away + size <= max { v + away } else { (v - away - size).max(0.0) };
+    Area::new(side(p.x, size.0, screen.0), side(p.y, size.1, screen.1), size.0, size.1)
+}
+
 /// The parts of the settings window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
@@ -139,6 +164,9 @@ pub enum Part {
     Theme(Theme),
     AutostartLabel,
     Autostart,
+    FolderLabel,
+    Folder,
+    FolderButton,
     UpdatesTitle,
     UpdateButton,
     Version,
@@ -151,7 +179,7 @@ pub enum Part {
 impl Part {
     pub fn is_control(self) -> bool {
         use Part::*;
-        matches!(self, HotkeyButton | Lang(_) | Theme(_) | Autostart | UpdateButton | AutoUpdate)
+        matches!(self, HotkeyButton | Lang(_) | Theme(_) | Autostart | FolderButton | UpdateButton | AutoUpdate)
     }
 }
 
@@ -176,7 +204,7 @@ pub fn settings(scale: f64, rtl: bool, message: bool) -> (Vec<(Part, Area)>, f64
     }
     top += height + 14.0;
 
-    add(Card, 20.0, top, 520.0, 186.0);
+    add(Card, 20.0, top, 520.0, 230.0);
     add(GeneralTitle, 40.0, top + 14.0, 480.0, 24.0);
     let mut y = top + 48.0;
     add(LangLabel, 40.0, y, 170.0, 36.0);
@@ -190,7 +218,11 @@ pub fn settings(scale: f64, rtl: bool, message: bool) -> (Vec<(Part, Area)>, f64
     y += 44.0;
     add(AutostartLabel, 40.0, y, 420.0, 36.0);
     add(Autostart, 484.0, y + 8.0, 36.0, 20.0);
-    top += 186.0 + 14.0;
+    y += 44.0;
+    add(FolderLabel, 40.0, y, 130.0, 36.0);
+    add(Folder, 175.0, y, 225.0, 36.0);
+    add(FolderButton, 410.0, y, 110.0, 36.0);
+    top += 230.0 + 14.0;
 
     add(Card, 20.0, top, 520.0, 142.0);
     add(UpdatesTitle, 40.0, top + 14.0, 280.0, 24.0);
@@ -253,6 +285,27 @@ mod tests {
         assert_eq!(en.items.iter().filter(|(i, _)| *i == Item::Divider).count(), 4);
         let copy = en.find(Item::Copy).unwrap().center();
         assert_eq!(en.at(copy), Some(Item::Copy));
+    }
+
+    #[test]
+    fn every_tool_has_its_own_key() {
+        let mut keys: Vec<char> = TOOLS.iter().map(|(_, k)| *k).chain([SELECT_KEY]).collect();
+        keys.sort();
+        keys.dedup();
+        assert_eq!(keys.len(), crate::objects::KINDS.len() + 1);
+        assert_eq!(tool_for_key('A'), Some(Tool::Draw(Kind::Arrow)));
+        assert_eq!((tool_for_key('V'), tool_for_key('Z')), (Some(Tool::Select), None));
+    }
+
+    #[test]
+    fn the_lens_stays_on_screen_and_off_the_pointer() {
+        for x in (0..1920).step_by(37) {
+            for y in (0..1080).step_by(31) {
+                let p = crate::pt(x as f64, y as f64);
+                let a = place_lens(p, (180.0, 230.0), (1920.0, 1080.0), 1.5);
+                assert!(a.x >= 0.0 && a.y >= 0.0 && a.right() <= 1920.0 && a.bottom() <= 1080.0 && !a.contains(p), "{p:?} {a:?}");
+            }
+        }
     }
 
     #[test]

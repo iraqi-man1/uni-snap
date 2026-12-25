@@ -4,7 +4,9 @@ use windows::core::BOOL;
 use windows::Win32::Foundation::{LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::HiDpi::{SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
-use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::Win32::Foundation::HWND;
 
 pub struct Screens {
     /// Monitor rectangles on the virtual desktop. Coordinates can be negative.
@@ -34,6 +36,35 @@ pub fn screens() -> Result<Screens, String> {
     let _ = unsafe { GetCursorPos(&mut p) };
     let active = snap_core::monitor_at(&monitors, p.x, p.y).unwrap_or(0);
     Ok(Screens { monitors, active })
+}
+
+/// What the user sees as windows, front first, without their invisible borders. The desktop itself
+/// comes last, so a click on it selects the whole monitor.
+pub fn windows() -> Vec<Rect> {
+    unsafe extern "system" fn each(h: HWND, out: LPARAM) -> BOOL {
+        let out = unsafe { &mut *(out.0 as *mut Vec<Rect>) };
+        unsafe {
+            let style = WINDOW_EX_STYLE(GetWindowLongPtrW(h, GWL_EXSTYLE) as u32);
+            if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() || style.contains(WS_EX_TRANSPARENT) {
+                return true.into();
+            }
+            // Windows on another virtual desktop, and sleeping store apps.
+            let mut cloaked = 0u32;
+            let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut _ as _, 4);
+            let mut r = RECT::default();
+            if DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as _, size_of::<RECT>() as u32).is_err() {
+                let _ = GetWindowRect(h, &mut r);
+            }
+            if cloaked == 0 && r.right - r.left >= 24 && r.bottom - r.top >= 24 {
+                out.push(Rect::new(r.left, r.top, (r.right - r.left) as u32, (r.bottom - r.top) as u32));
+            }
+        }
+        true.into()
+    }
+    use_physical_pixels();
+    let mut found: Vec<Rect> = Vec::new();
+    let _ = unsafe { EnumWindows(Some(each), LPARAM(&mut found as *mut _ as isize)) };
+    found
 }
 
 /// Copies a virtual-desktop rectangle, pixel for pixel.

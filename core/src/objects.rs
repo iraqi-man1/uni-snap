@@ -14,8 +14,20 @@ pub enum Kind {
     Rect,
     Highlight,
     Pixelate,
+    Cover,
+    Step,
 }
-pub const KINDS: [Kind; 5] = [Kind::Arrow, Kind::Text, Kind::Rect, Kind::Highlight, Kind::Pixelate];
+/// New kinds go to the end: stored styles are found by position.
+pub const KINDS: [Kind; 7] = [Kind::Arrow, Kind::Text, Kind::Rect, Kind::Highlight, Kind::Pixelate, Kind::Cover, Kind::Step];
+
+impl Kind {
+    pub fn has_color(self) -> bool {
+        self != Kind::Pixelate
+    }
+    pub fn has_size(self) -> bool {
+        self != Kind::Cover
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shape {
@@ -27,6 +39,10 @@ pub enum Shape {
     Highlight(Vec<Point>),
     /// Whole pixels, so no edge pixel is ever a mix that still holds some of the original.
     Pixelate(Rect),
+    /// One flat colour. Nothing of what lies below is left.
+    Cover(Rect),
+    /// A numbered circle around `at`.
+    Step { at: Point, n: u32 },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -35,7 +51,7 @@ pub struct Annotation {
     /// 0xRRGGBB
     pub color: u32,
     /// The size setting: the widest part of an arrow, the line of a rectangle or highlighter, the
-    /// letter size of a text, the block of a pixelated area.
+    /// letter size of a text, the block of a pixelated area, the circle of a number.
     pub width: f64,
     pub shape: Shape,
 }
@@ -108,6 +124,8 @@ impl Annotation {
             Shape::Rect(_) => Kind::Rect,
             Shape::Highlight(_) => Kind::Highlight,
             Shape::Pixelate(_) => Kind::Pixelate,
+            Shape::Cover(_) => Kind::Cover,
+            Shape::Step { .. } => Kind::Step,
         }
     }
 
@@ -131,6 +149,8 @@ impl Annotation {
             Shape::Text { at, text } => Shape::Text { at: *at + d, text: text.clone() },
             Shape::Rect(r) => Shape::Rect(whole(r)),
             Shape::Pixelate(r) => Shape::Pixelate(whole(r)),
+            Shape::Cover(r) => Shape::Cover(whole(r)),
+            Shape::Step { at, n } => Shape::Step { at: *at + d, n: *n },
             Shape::Highlight(points) => Shape::Highlight(points.iter().map(|p| *p + d).collect()),
         })
     }
@@ -142,7 +162,7 @@ impl Annotation {
             Shape::Arrow { start, tip, bend } => {
                 vec![(Grip::Middle, middle.unwrap_or(middle_of(start, tip, bend))), (Grip::Start, start), (Grip::Tip, tip)]
             }
-            Shape::Rect(r) | Shape::Pixelate(r) => HANDLES.map(|h| (Grip::Side(h), h.on(r))).to_vec(),
+            Shape::Rect(r) | Shape::Pixelate(r) | Shape::Cover(r) => HANDLES.map(|h| (Grip::Side(h), h.on(r))).to_vec(),
             _ => vec![],
         }
     }
@@ -176,6 +196,7 @@ impl Annotation {
             }
             (Shape::Rect(r), Grip::Side(h)) => Shape::Rect(resized(*r, h)),
             (Shape::Pixelate(r), Grip::Side(h)) => Shape::Pixelate(resized(*r, h)),
+            (Shape::Cover(r), Grip::Side(h)) => Shape::Cover(resized(*r, h)),
             (other, _) => other.clone(),
         })
     }
@@ -194,7 +215,8 @@ impl Annotation {
                 distance_to_curve(p, *start, middle_of(*start, *tip, *bend), *tip) <= self.width / 2.0 + slack
             }
             Shape::Text { at, text } => text_area(*at, text, self.width, m).grown(slack).contains(p),
-            Shape::Pixelate(r) => Area::from(*r).grown(slack).contains(p),
+            Shape::Pixelate(r) | Shape::Cover(r) => Area::from(*r).grown(slack).contains(p),
+            Shape::Step { at, .. } => p.distance(*at) <= self.width / 2.0 + slack / 2.0,
             // Only the line, so what is inside the rectangle can still be reached.
             Shape::Rect(r) => {
                 let inner = Area::from(*r).grown(-self.width - slack);

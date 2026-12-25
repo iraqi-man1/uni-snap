@@ -1,5 +1,5 @@
 //! Annotations on a canvas. The screen and the export use this same code, so they always match.
-use crate::gfx::{Block, Canvas, Gfx};
+use crate::gfx::{Align, Block, Canvas, Face, Gfx};
 use snap_core::objects::{Annotation, Area, List, Shape};
 use snap_core::pixelate::mosaic;
 use snap_core::{arrow, Frame, Point, Rect};
@@ -32,7 +32,7 @@ fn prepare(c: &Canvas, o: &Annotation, src: &Frame) -> Result<Option<Ready>> {
             Some(m) => Ready::Blocks(c.image(m.area.w, m.area.h, &m.pixels())?, m.area),
             None => return Ok(None),
         },
-        Shape::Rect(_) => return Ok(None),
+        Shape::Rect(_) | Shape::Cover(_) | Shape::Step { .. } => return Ok(None),
     }))
 }
 
@@ -43,6 +43,9 @@ fn draw(c: &Canvas, o: &Annotation, ready: Option<&Ready>) -> Result<()> {
             let line = o.width.round().min(r.w as f64 / 2.0).min(r.h as f64 / 2.0);
             c.border(Area::from(*r), o.color, 1.0, line)
         }
+        // Whole pixels and no transparency: nothing of what is below can be left.
+        (Shape::Cover(r), _) => c.clipped(Area::from(*r), || c.fill(Area::from(*r).grown(1.0), o.color, 1.0)),
+        (Shape::Step { at, n }, _) => step(c, *at, *n, o),
         (Shape::Highlight(_), Some(Ready::Path(p))) => c.stroke_path(p, o.color, HIGHLIGHT_ALPHA, o.width),
         (_, Some(Ready::Path(p))) => c.fill_path(p, o.color),
         (_, Some(Ready::Text(b))) => c.block(b, o.color),
@@ -52,6 +55,17 @@ fn draw(c: &Canvas, o: &Annotation, ready: Option<&Ready>) -> Result<()> {
         }
         _ => Ok(()),
     }
+}
+
+/// A numbered circle with a light rim, so it stands out on any background.
+fn step(c: &Canvas, at: Point, n: u32, o: &Annotation) -> Result<()> {
+    let r = o.width / 2.0;
+    c.dot(at, r, 0xffffff)?;
+    c.dot(at, r * 0.9, o.color)?;
+    let digits = n.to_string();
+    let size = o.width * if digits.len() < 3 { 0.56 } else { 0.42 };
+    let face = Face { size, bold: true, align: Align::Center, rtl: false, wrap: false };
+    c.text(&digits, Area::new(at.x - r, at.y - r, o.width, o.width), face, 0xffffff)
 }
 
 /// Draws objects as they are now. A point comes with an arrow whose spring still runs.

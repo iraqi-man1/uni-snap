@@ -11,6 +11,7 @@ pub const WM_TRAY: u32 = WM_APP + 2;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Choice {
     Capture = 1,
+    Again,
     Settings,
     Quit,
 }
@@ -37,12 +38,15 @@ pub fn remove(main: HWND) {
 }
 
 /// Shows the menu at the pointer and waits for a choice. Must not run while the app's state is in use.
-pub fn menu(main: HWND, t: &Strings, rtl: bool, update: bool) -> Option<Choice> {
+pub fn menu(main: HWND, t: &Strings, rtl: bool, update: bool, again: bool) -> Option<Choice> {
     unsafe {
         let menu = CreatePopupMenu().ok()?;
         let side = if rtl { MENU_ITEM_FLAGS(MFT_RIGHTORDER.0 as u32) } else { MF_STRING };
         let add = |c: Choice, text: &str| AppendMenuW(menu, MF_STRING | side, c as usize, &HSTRING::from(text));
         let _ = add(Choice::Capture, t.tray_capture);
+        if again {
+            let _ = add(Choice::Again, t.tray_again);
+        }
         let _ = add(Choice::Settings, if update { t.tray_update } else { t.tray_settings });
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, w!(""));
         let _ = add(Choice::Quit, t.tray_quit);
@@ -53,6 +57,6 @@ pub fn menu(main: HWND, t: &Strings, rtl: bool, update: bool) -> Option<Choice> 
         let layout = if rtl { TPM_LAYOUTRTL } else { TPM_LEFTALIGN };
         let chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_BOTTOMALIGN | layout, p.x, p.y, None, main, None);
         let _ = DestroyMenu(menu);
-        [Choice::Capture, Choice::Settings, Choice::Quit].into_iter().find(|c| *c as i32 == chosen.0)
+        [Choice::Capture, Choice::Again, Choice::Settings, Choice::Quit].into_iter().find(|c| *c as i32 == chosen.0)
     }
 }

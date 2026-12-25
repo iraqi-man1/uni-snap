@@ -1,4 +1,5 @@
-use crate::editor::{Styles, COLORS};
+use crate::editor::Styles;
+use crate::Rect;
 use serde::{Deserialize, Serialize};
 
 /// Ctrl+Shift and Alt+Shift switch the keyboard language or direction on Arabic Windows, so the
@@ -22,6 +23,13 @@ pub enum Theme {
     System,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LastArea {
+    pub monitor: Rect,
+    /// Relative to the monitor.
+    pub area: Rect,
+}
+
 /// Everything the app remembers. Kept in config.json.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -33,6 +41,10 @@ pub struct Config {
     pub theme: Theme,
     /// The last used colour and size of each tool.
     pub styles: Styles,
+    /// The last captured area and the monitor it was on.
+    pub last_area: Option<LastArea>,
+    /// Where Ctrl+Shift+S saves. Empty: a folder in Pictures.
+    pub save_folder: String,
     /// Look for updates by itself. Off until the user turns it on: it is the only network use.
     pub auto_update: bool,
     /// When GitHub was last asked, in seconds since 1970.
@@ -47,6 +59,8 @@ impl Default for Config {
             autostart_decided: false,
             theme: Theme::default(),
             styles: Styles::default(),
+            last_area: None,
+            save_folder: String::new(),
             auto_update: false,
             update_checked: 0,
         }
@@ -59,9 +73,6 @@ impl Config {
         let mut c: Config = serde_json::from_str(text).unwrap_or_default();
         if !is_valid_hotkey(&c.hotkey) {
             c.hotkey = DEFAULT_HOTKEY.into();
-        }
-        if c.styles.0.iter().any(|s| !COLORS.contains(&s.color)) {
-            c.styles = Styles::default();
         }
         c
     }

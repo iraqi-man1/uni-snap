@@ -23,6 +23,13 @@ impl Rect {
         self.y + self.h as i32
     }
 
+    /// The part inside `outer`, relative to it.
+    pub fn within(&self, outer: Rect) -> Option<Rect> {
+        let (x, y) = (self.x.max(outer.x), self.y.max(outer.y));
+        let (r, b) = (self.right().min(outer.right()), self.bottom().min(outer.bottom()));
+        (r > x && b > y).then(|| Rect::new(x - outer.x, y - outer.y, (r - x) as u32, (b - y) as u32))
+    }
+
     /// The left and top edges are inside; the right and bottom edges are not.
     pub fn contains(&self, x: i32, y: i32) -> bool {
         let (dx, dy) = (x as i64 - self.x as i64, y as i64 - self.y as i64);
@@ -38,6 +45,13 @@ pub fn monitor_at(monitors: &[Rect], x: i32, y: i32) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cuts_a_window_to_its_monitor() {
+        let left = Rect::new(-1920, 200, 1920, 1080);
+        assert_eq!(Rect::new(-100, 100, 300, 300).within(left), Some(Rect::new(1820, 0, 100, 200)));
+        assert_eq!(Rect::new(0, 200, 50, 50).within(left), None);
+    }
 
     #[test]
     fn finds_monitors_at_negative_coordinates() {
