@@ -12,7 +12,7 @@ use windows::core::{w, Result, BOOL, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::ID2D1HwndRenderTarget;
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
-use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, ValidateRect, MONITORINFO, MONITOR_DEFAULTTOPRIMARY};
+use windows::Win32::Graphics::Gdi::ValidateRect;
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -64,13 +64,6 @@ enum Problem {
     Invalid,
 }
 
-/// The primary monitor without its taskbar.
-fn work_area() -> RECT {
-    let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-    let _ = unsafe { GetMonitorInfoW(MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY), &mut info) };
-    info.rcWork
-}
-
 impl Settings {
     pub fn open(g: &Rc<Gfx>, facts: &Facts) -> Result<Self> {
         let hwnd = win::create(CLASS, "Uni Snap", WINDOW_EX_STYLE(0), STYLE, Rect::new(0, 0, 100, 100))?;
@@ -93,7 +86,7 @@ impl Settings {
     /// Fits the window to its contents. Call after anything that can change them.
     pub fn arrange(&mut self, facts: &Facts, center: bool) {
         let dpi = unsafe { GetDpiForWindow(self.hwnd) }.max(96);
-        let work = work_area();
+        let work = win::work_area();
         // A small screen with a large scale has no room for the window at full size.
         let title = unsafe { GetSystemMetricsForDpi(SM_CYCAPTION, dpi) } as f64 + 16.0;
         let full = layout::settings(1.0, false, true).1;

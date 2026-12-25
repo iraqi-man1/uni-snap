@@ -57,6 +57,7 @@ pub enum IconOf {
     Copy,
     Save,
     Pin,
+    Guide,
     Cancel,
 }
 
@@ -76,6 +77,7 @@ impl Icon {
             Item::Copy => IconOf::Copy,
             Item::Save => IconOf::Save,
             Item::Pin => IconOf::Pin,
+            Item::Guide => IconOf::Guide,
             Item::Cancel => IconOf::Cancel,
             _ => return None,
         }))
@@ -95,6 +97,8 @@ impl Icon {
             Icon::Item(IconOf::Cover) => "M2.500 12C4.500 8 8 5.500 12 5.500C16 5.500 19.500 8 21.500 12C19.500 16 16 18.500 12 18.500C8 18.500 4.500 16 2.500 12zM9 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0M4 20 20 4",
             Icon::Item(IconOf::Step) => "M2 12a10 10 0 1 0 20 0 10 10 0 1 0-20 0M10 9l2.500-2v10M10 17h5",
             Icon::Item(IconOf::Pin) => "M12 17v5M9 10.760a2 2 0 0 1-1.110 1.790l-1.780.9A2 2 0 0 0 5 15.240V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.110-1.790l-1.780-.9A2 2 0 0 1 15 10.760V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z",
+            // Sheets with a plus.
+            Icon::Item(IconOf::Guide) => "M9.500 10.500v6M6.500 13.500h6M8 3h11a2 2 0 0 1 2 2v11M5 6h9a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z",
             Icon::Item(IconOf::Undo) => "M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5 5.5 5.5 0 0 1-5.5 5.5H11",
             Icon::Item(IconOf::Redo) => "m15 14 5-5-5-5M20 9H9.5A5.5 5.5 0 0 0 4 14.5 5.5 5.5 0 0 0 9.5 20H13",
             Icon::Item(IconOf::Copy) => "M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2zM4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2",
@@ -260,6 +264,32 @@ impl Gfx {
             start += part.len() + 1;
         }
         Ok(Block { lines })
+    }
+
+    /// Wrapped text drawn on a plain background, for the exports of a guide. Also returns the height
+    /// of one line: the image can be cut between lines.
+    pub fn text_image(&self, text: &str, width: u32, size: f64, bold: bool, rgb: u32, back: u32) -> std::result::Result<(Frame, u32), String> {
+        let line = (size * LINE_HEIGHT).round();
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let rtl = direction_of(text, Dir::Ltr) == Dir::Rtl;
+        let make = || -> Result<(IDWriteTextLayout, u32)> {
+            let layout = self.layout(&units, size, bold, rtl, width as f64, 1e6)?;
+            let mut m = DWRITE_TEXT_METRICS::default();
+            unsafe {
+                layout.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, line as f32, line as f32 * 0.72)?;
+                layout.GetMetrics(&mut m)?;
+            }
+            Ok((layout, m.lineCount.max(1)))
+        };
+        let (layout, count) = make().map_err(|e| e.to_string())?;
+        let height = count * line as u32;
+        let fill = [(back >> 16) as u8, (back >> 8) as u8, back as u8, 255];
+        let blank = Frame::from_rgba(width, height, fill.repeat(width as usize * height as usize))?;
+        let done = self.paint_on(&blank, |c| {
+            unsafe { c.target.DrawTextLayout(vec(pt(0.0, 0.0)), &layout, &c.brush(rgb, 1.0)?, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT) };
+            Ok(())
+        });
+        Ok((done.map_err(|e| e.to_string())?, line as u32))
     }
 
     fn path(&self, fill: bool, draw: impl FnOnce(&ID2D1GeometrySink)) -> Result<ID2D1PathGeometry> {
@@ -531,6 +561,10 @@ impl<'a> Canvas<'a> {
 }
 
 impl Canvas<'_> {
+    /// An image at any size, smoothed.
+    pub fn draw_picture(&self, image: &ID2D1Bitmap, to: Area) {
+        unsafe { self.target.DrawBitmap(image, Some(&rect(to)), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None) };
+    }
     /// Part of an image, enlarged without smoothing.
     pub fn draw_part(&self, image: &ID2D1Bitmap, from: Area, to: Area) {
         unsafe { self.target.DrawBitmap(image, Some(&rect(to)), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, Some(&rect(from))) };

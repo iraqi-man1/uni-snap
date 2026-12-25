@@ -14,6 +14,7 @@ pub enum Choice {
     Again,
     Settings,
     Quit,
+    Guide,
 }
 
 fn data(main: HWND) -> NOTIFYICONDATAW {
@@ -38,7 +39,7 @@ pub fn remove(main: HWND) {
 }
 
 /// Shows the menu at the pointer and waits for a choice. Must not run while the app's state is in use.
-pub fn menu(main: HWND, t: &Strings, rtl: bool, update: bool, again: bool) -> Option<Choice> {
+pub fn menu(main: HWND, t: &Strings, rtl: bool, update: bool, again: bool, shots: usize) -> Option<Choice> {
     unsafe {
         let menu = CreatePopupMenu().ok()?;
         let side = if rtl { MENU_ITEM_FLAGS(MFT_RIGHTORDER.0 as u32) } else { MF_STRING };
@@ -47,6 +48,7 @@ pub fn menu(main: HWND, t: &Strings, rtl: bool, update: bool, again: bool) -> Op
         if again {
             let _ = add(Choice::Again, t.tray_again);
         }
+        let _ = add(Choice::Guide, &t.tray_guide.replace("{v}", &shots.to_string()));
         let _ = add(Choice::Settings, if update { t.tray_update } else { t.tray_settings });
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, w!(""));
         let _ = add(Choice::Quit, t.tray_quit);
@@ -57,6 +59,6 @@ pub fn menu(main: HWND, t: &Strings, rtl: bool, update: bool, again: bool) -> Op
         let layout = if rtl { TPM_LAYOUTRTL } else { TPM_LEFTALIGN };
         let chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_BOTTOMALIGN | layout, p.x, p.y, None, main, None);
         let _ = DestroyMenu(menu);
-        [Choice::Capture, Choice::Again, Choice::Settings, Choice::Quit].into_iter().find(|c| *c as i32 == chosen.0)
+        [Choice::Capture, Choice::Again, Choice::Settings, Choice::Quit, Choice::Guide].into_iter().find(|c| *c as i32 == chosen.0)
     }
 }

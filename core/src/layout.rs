@@ -7,8 +7,8 @@ use crate::objects::{Area, Kind};
 pub const GAP: f64 = 10.0;
 pub const MARGIN: f64 = 8.0;
 const PAD: f64 = 5.0;
-pub const BUTTON: f64 = 36.0;
-const SWATCH: f64 = 34.0;
+pub const BUTTON: f64 = 34.0;
+const SWATCH: f64 = 30.0;
 const SPACE: f64 = 4.0;
 const DIVIDER: f64 = 13.0;
 
@@ -19,6 +19,8 @@ pub enum Item {
     Size(StrokeSize),
     Undo,
     Redo,
+    /// Add to the guide.
+    Guide,
     Copy,
     Save,
     Pin,
@@ -55,7 +57,7 @@ fn groups() -> [Vec<Item>; 5] {
         (0..COLORS.len()).map(Item::Color).collect(),
         SIZES.map(Item::Size).to_vec(),
         vec![Item::Undo, Item::Redo],
-        vec![Item::Copy, Item::Save, Item::Pin, Item::Cancel],
+        vec![Item::Guide, Item::Copy, Item::Save, Item::Pin, Item::Cancel],
     ]
 }
 
@@ -244,6 +246,83 @@ pub fn settings(scale: f64, rtl: bool, message: bool) -> (Vec<(Part, Area)>, f64
     (parts, top * scale)
 }
 
+/// The parts of the guide window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GuidePart {
+    GuideTitle,
+    List,
+    /// A capture in the list, by position.
+    Shot(usize),
+    Up,
+    Down,
+    Edit,
+    Delete,
+    Preview,
+    TitleLabel,
+    Title,
+    NoteLabel,
+    Note,
+    UrlLabel,
+    Url,
+    Clear,
+    Pdf,
+    Html,
+    Png,
+}
+
+impl GuidePart {
+    pub fn is_button(self) -> bool {
+        use GuidePart::*;
+        matches!(self, Up | Down | Edit | Delete | Clear | Pdf | Html | Png)
+    }
+}
+
+pub const GUIDE_SIZE: (f64, f64) = (1000.0, 720.0);
+pub const GUIDE_LEAST: (f64, f64) = (820.0, 600.0);
+pub const SHOT_STEP: f64 = 168.0;
+
+/// How far the list can scroll, in pixels.
+pub fn guide_scroll(size: (f64, f64), scale: f64, count: usize) -> f64 {
+    (count as f64 * SHOT_STEP * scale - (size.1 - 144.0 * scale)).max(0.0)
+}
+
+/// `size` is the window's inside in pixels.
+pub fn guide(size: (f64, f64), scale: f64, rtl: bool, count: usize, scroll: f64) -> Vec<(GuidePart, Area)> {
+    use GuidePart::*;
+    let (w, h) = (size.0 / scale, size.1 / scale);
+    let mut parts = Vec::new();
+    let mut add = |p, x, y, w, h| parts.push((p, Area::new(x, y, w, h)));
+    add(GuideTitle, 20.0, 18.0, w - 40.0, 38.0);
+    let foot = h - 56.0;
+    add(List, 20.0, 72.0, 230.0, foot - 88.0);
+    for i in 0..count {
+        add(Shot(i), 20.0, 72.0 + i as f64 * SHOT_STEP - scroll / scale, 230.0, SHOT_STEP - 12.0);
+    }
+    let (x, right) = (270.0, w - 20.0);
+    for (i, p) in [Up, Down, Edit, Delete].into_iter().enumerate() {
+        add(p, x + 124.0 * i as f64, 72.0, 116.0, 34.0);
+    }
+    let fields = foot - 16.0 - 220.0;
+    add(Preview, x, 118.0, right - x, fields - 130.0);
+    add(TitleLabel, x, fields, right - x, 20.0);
+    add(Title, x, fields + 20.0, right - x, 36.0);
+    add(NoteLabel, x, fields + 62.0, right - x, 20.0);
+    add(Note, x, fields + 82.0, right - x, 74.0);
+    add(UrlLabel, x, fields + 162.0, right - x, 20.0);
+    add(Url, x, fields + 182.0, right - x, 36.0);
+    add(Clear, 20.0, foot, 150.0, 38.0);
+    for (i, p) in [Pdf, Html, Png].into_iter().enumerate() {
+        add(p, right - 456.0 + 156.0 * i as f64, foot, 144.0, 38.0);
+    }
+    for (_, a) in &mut parts {
+        if rtl {
+            mirror(a, w);
+        }
+        *a = Area::new(a.x * scale, a.y * scale, a.w * scale, a.h * scale);
+    }
+    parts
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -306,6 +385,25 @@ mod tests {
                 assert!(a.x >= 0.0 && a.y >= 0.0 && a.right() <= 1920.0 && a.bottom() <= 1080.0 && !a.contains(p), "{p:?} {a:?}");
             }
         }
+    }
+
+    #[test]
+    fn guide_parts_never_overlap() {
+        for (size, scale, rtl) in [(GUIDE_SIZE, 1.0, false), (GUIDE_LEAST, 1.0, true), ((1640.0, 1200.0), 2.0, true)] {
+            let parts = guide(size, scale, rtl, 2, 0.0);
+            let real: Vec<_> = parts.iter().filter(|(p, _)| *p != GuidePart::List).collect();
+            for (i, (p, a)) in real.iter().enumerate() {
+                assert!(a.w > 0.0 && a.h > 0.0 && a.x >= 0.0 && a.right() <= size.0 && a.bottom() <= size.1, "{p:?} {a:?}");
+                for (q, b) in &real[i + 1..] {
+                    assert!(!a.grown(-0.5).overlaps(&b.grown(-0.5)), "{p:?} {q:?}");
+                }
+            }
+        }
+        assert_eq!(guide_scroll(GUIDE_SIZE, 1.0, 2), 0.0);
+        let end = guide_scroll(GUIDE_SIZE, 1.0, 10);
+        let last = guide(GUIDE_SIZE, 1.0, false, 10, end);
+        let find = |p| last.iter().find(|(q, _)| *q == p).unwrap().1;
+        assert!(find(GuidePart::Shot(9)).bottom() <= find(GuidePart::List).bottom());
     }
 
     #[test]

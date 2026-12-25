@@ -22,7 +22,7 @@ fn main() {
 mod run {
     use base64::Engine;
     use snap_core::editor::Tool;
-    use snap_core::layout::{self, Item, Part};
+    use snap_core::layout::{self, GuidePart, Item, Part};
     use snap_core::objects::{Area, Kind};
     use snap_core::{Config, Frame, Lang, Theme};
     use std::path::{Path, PathBuf};
@@ -537,6 +537,107 @@ mod run {
         std::env::temp_dir().join("uni-snap-e2e")
     }
 
+    /// Two captures, their texts and links, all three exports, a new order, and editing again.
+    fn guide(app: &App, out: &Out) {
+        let background = App(Command::new(std::env::current_exe().unwrap()).arg("--pattern").spawn().unwrap());
+        wait("pattern", out, || (at(&grab(), 300, 200) == wanted(300, 200)).then_some(()));
+        ms(300);
+        for (a, b) in [((100, 100), (899, 599)), ((200, 200), (799, 499))] {
+            app.capture(out);
+            drag(a, b);
+            press(&[VK_N]);
+            click((a.0 + 100, a.1 + 100));
+            click((a.0 + 200, a.1 + 100));
+            press(&[VK_G]);
+            wait("the message about the new capture", out, || (app.windows().len() == 1 && !app.overlay()).then_some(()));
+        }
+        out.shot("guide-toast");
+        drop(background); // it would lie in front of the guide
+        assert!(Command::new(EXE).arg("--guide").status().unwrap().success());
+        let hwnd = wait("the guide", out, || {
+            app.windows().into_iter().find(|(h, r)| r.right - r.left > 700 && unsafe { GetForegroundWindow() } == *h).map(|w| w.0)
+        });
+        ms(700);
+        let press_part = |part: GuidePart| {
+            let mut r = RECT::default();
+            let _ = unsafe { GetClientRect(hwnd, &mut r) };
+            let parts = layout::guide((r.right as f64, r.bottom as f64), scale(), true, 2, 0.0);
+            let c = parts.iter().find(|(p, _)| *p == part).unwrap().1.center();
+            let mut p = POINT { x: c.x as i32, y: c.y as i32 };
+            let _ = unsafe { ClientToScreen(hwnd, &mut p) };
+            click((p.x, p.y));
+            ms(150);
+        };
+        press_part(GuidePart::GuideTitle);
+        type_text("شرح البرنامج");
+        press_part(GuidePart::Shot(0));
+        press_part(GuidePart::Title);
+        type_text("First <step>");
+        press(&[VK_TAB]);
+        type_text("اضغط هنا");
+        press(&[VK_RETURN]);
+        type_text("ثم هنا");
+        press(&[VK_TAB]);
+        type_text("example.com/a?b=1");
+        ms(300);
+        out.shot("guide");
+        let export = |part: GuidePart, name: &str| {
+            let file = quick().join(name);
+            press_part(part);
+            wait("save dialog", out, || (app.windows().len() == 2).then_some(()));
+            ms(1200);
+            press(&[VK_CONTROL, VK_A]);
+            type_text(&file.display().to_string());
+            press(&[VK_RETURN]);
+            wait("exported file", out, || (app.windows().len() == 1 && file.exists()).then_some(()));
+            ms(200);
+            std::fs::read(&file).unwrap()
+        };
+        std::fs::create_dir_all(quick()).unwrap();
+        let count = |data: &[u8], what: &str| data.windows(what.len()).filter(|w| *w == what.as_bytes()).count();
+        let page = export(GuidePart::Html, "guide.html");
+        assert_eq!((count(&page, "data:image/png;base64,"), count(&page, "<a href=\"https://example.com/a?b=1\"")), (2, 1));
+        assert_eq!((count(&page, "First &lt;step&gt;</h2>"), count(&page, "اضغط هنا\nثم هنا"), count(&page, "<h1 dir=\"auto\">شرح البرنامج")), (1, 1, 1));
+        let doc = export(GuidePart::Pdf, "guide.pdf");
+        assert_eq!((count(&doc, "/URI(https://example.com/a?b=1)"), count(&doc, "/Type/Page/")), (1, 1));
+        export(GuidePart::Png, "guide.png");
+        let long = read_png(&quick().join("guide.png"));
+        assert_eq!(long.width, 800 + 32);
+        // The first capture lies in it unchanged, apart from its two numbers.
+        let top = (0..long.height as i32 - 500).find(|y| (0..40).all(|x| at(&long, 16 + x, y + 5) == wanted(100 + x, 105))).expect("the first capture in the long image");
+        for y in 200..500 {
+            assert_eq!(at(&long, 16 + 700, top + y), wanted(800, 100 + y));
+        }
+        if let Some(d) = &out.0 {
+            for f in ["guide.html", "guide.pdf", "guide.png"] {
+                std::fs::copy(quick().join(f), d.join(f)).unwrap();
+            }
+        }
+
+        press_part(GuidePart::Down); // the first capture becomes the second
+        ms(400);
+        out.shot("guide-moved");
+        press_part(GuidePart::Edit);
+        wait("the capture for editing", out, || app.overlay().then_some(()));
+        ms(500);
+        out.shot("guide-edit");
+        press(&[VK_N]);
+        click((500, 500));
+        press(&[VK_G]);
+        wait("the guide again", out, || (!app.overlay()).then_some(()));
+        ms(500);
+        out.shot("guide-edited");
+        press_part(GuidePart::Delete);
+        ms(300);
+        let page = export(GuidePart::Html, "after.html");
+        assert_eq!((count(&page, "data:image/png;base64,"), count(&page, "<a ")), (1, 0), "one capture is left");
+        press_part(GuidePart::Preview);
+        press(&[VK_ESCAPE]);
+        app.gone(out);
+        std::fs::remove_dir_all(quick()).unwrap();
+        println!("ok  guide: two captures, texts, links, PDF, HTML and long image, new order, editing again");
+    }
+
     fn read_png(file: &Path) -> Frame {
         let mut reader = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(file).unwrap())).read_info().unwrap();
         let mut data = vec![0; reader.output_buffer_size().unwrap()];
@@ -629,6 +730,7 @@ mod run {
         }
         set_scale(100);
         ms(1000);
+        guide(&app, &out);
         let (cpu, memory) = (app.cpu(5), app.memory());
         println!("idle after all captures: {cpu:.2}% of one core, {memory:.1} MB");
         assert!(failed.is_empty(), "failed at {failed:?}");

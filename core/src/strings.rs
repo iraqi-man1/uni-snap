@@ -60,6 +60,28 @@ strings! {
     system: "تلقائي", "System";
     autostart: "التشغيل مع ويندوز", "Start with Windows";
 
+    guide_add: "أضف للشرح (G)", "Add to guide (G)";
+    guide_added: "أضيفت اللقطة {v} للشرح. اضغط هنا لفتحه.", "Capture {v} added to the guide. Click to open it.";
+    guide_changed: "تعدّلت اللقطة {v}. اضغط هنا لفتح الشرح.", "Capture {v} was changed. Click to open the guide.";
+    tray_guide: "الشرح ({v})…", "Guide ({v})…";
+    guide_window: "الشرح", "Guide";
+    guide_title: "عنوان الشرح", "Title of the guide";
+    guide_empty: "الشرح فارغ. التقط الشاشة، ثم اضغط G أو زر «أضف للشرح».", "The guide is empty. Capture the screen, then press G or the \"Add to guide\" button.";
+    guide_up: "↑ أعلى", "↑ Up";
+    guide_down: "↓ أسفل", "↓ Down";
+    guide_edit: "تعديل", "Edit";
+    guide_delete: "حذف", "Delete";
+    guide_step: "عنوان الخطوة", "Step title";
+    guide_note: "الوصف", "Note";
+    guide_url: "رابط (اختياري)", "Link (optional)";
+    guide_bad_url: "رابط: هذا ليس عنوان موقع، ولن يظهر في الملف", "Link: this is not a web address, so it will be left out";
+    guide_clear: "شرح جديد", "New guide";
+    guide_pdf: "تصدير PDF", "Export PDF";
+    guide_html: "تصدير HTML", "Export HTML";
+    guide_png: "صورة طويلة", "Long image";
+    guide_lost: "يوجد شرح لم يُصدَّر بعد، وسيضيع. هل تريد المتابعة؟", "There is a guide you have not exported. It will be lost. Continue?";
+    guide_too_long: "الشرح أطول من أن يكون صورة واحدة. استخدم PDF أو HTML.", "The guide is too long for one image. Use PDF or HTML.";
+    guide_no_edit: "لا يمكن تعديل هذه اللقطة لأن حجم الشاشة تغيّر.", "This capture cannot be edited because the screen size has changed.";
     folder: "الحفظ السريع", "Quick save";
     folder_change: "تغيير", "Change";
     folder_default: "الصور ← Uni Snap", "Pictures → Uni Snap";

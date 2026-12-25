@@ -169,6 +169,8 @@ pub struct Editor {
     /// Middle handles still on their way to their settled place, by object.
     springs: HashMap<u32, Spring>,
     last_id: u32,
+    /// Step numbers used by the captures before this one.
+    steps_before: u32,
 }
 
 impl Editor {
@@ -189,6 +191,7 @@ impl Editor {
             draft: None,
             springs: HashMap::new(),
             last_id: 0,
+            steps_before: 0,
         }
     }
 
@@ -214,6 +217,16 @@ impl Editor {
         }
         fits && free
     }
+    /// Steps count on from the captures of a guide.
+    pub fn count_from(&mut self, steps_before: u32) {
+        self.steps_before = steps_before;
+    }
+    /// Opens a finished capture again. What it held then is its first state.
+    pub fn restore(&mut self, area: Rect, objects: List) {
+        self.area = Some(area);
+        self.last_id = objects.iter().map(|o| o.id).max().unwrap_or(0);
+        self.history = History::new(objects);
+    }
     /// Moves the selected object, or else the area, by whole pixels.
     pub fn nudge(&mut self, dx: i32, dy: i32) {
         if self.drag.is_some() {
@@ -229,7 +242,7 @@ impl Editor {
     }
     /// The number the next step gets.
     fn next_step(&self) -> u32 {
-        self.objects().iter().filter_map(|o| if let Shape::Step { n, .. } = o.shape { Some(n) } else { None }).max().unwrap_or(0) + 1
+        self.objects().iter().filter_map(|o| if let Shape::Step { n, .. } = o.shape { Some(n) } else { None }).max().unwrap_or(self.steps_before) + 1
     }
     pub fn tool(&self) -> Tool {
         self.tool
@@ -887,6 +900,19 @@ mod tests {
         [300.0, 400.0, 500.0].into_iter().for_each(|x| click(&mut e, x));
         let numbers = |e: &Editor| e.objects().iter().map(|o| if let Shape::Step { n, .. } = o.shape { n } else { 0 }).collect::<Vec<_>>();
         assert_eq!(numbers(&e), [1, 2, 3]);
+        let mut later = editor();
+        later.count_from(3);
+        later.set_tool(Tool::Draw(Kind::Step));
+        click(&mut later, 300.0);
+        assert_eq!(numbers(&later), [4], "counts on in a guide");
+        let mut again = Editor::new((2400, 1440), 1.0, Styles::default());
+        again.restore(Rect::new(0, 0, 900, 900), e.objects().clone());
+        again.set_tool(Tool::Draw(Kind::Step));
+        click(&mut again, 600.0);
+        assert_eq!(numbers(&again), [1, 2, 3, 4]);
+        again.undo();
+        again.undo();
+        assert_eq!(numbers(&again), [1, 2, 3], "a reopened capture never undoes to nothing");
         e.undo();
         drag(&mut e, (600.0, 500.0), (650.0, 520.0));
         assert_eq!(numbers(&e), [1, 2, 3], "undo gives the number back");

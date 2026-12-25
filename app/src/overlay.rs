@@ -6,6 +6,7 @@ use crate::theme::{Palette, ON_SCREEN};
 use crate::{capture, win};
 use snap_core::config::LastArea;
 use snap_core::editor::{Cursor, Down, Editor, Style, Styles, Tool, COLORS};
+use snap_core::guide::Source;
 use snap_core::layout::{self, Item, Toolbar};
 use snap_core::objects::{Area, Grip, List, Shape};
 use snap_core::selection::{Handle, HANDLES};
@@ -39,6 +40,7 @@ pub enum Action {
     QuickSave,
     /// Keep the image on screen, on top of all windows.
     Pin,
+    Guide,
 }
 
 /// Everything about the look that is the same on all monitors.
@@ -80,20 +82,24 @@ pub struct Session {
     pub busy: bool,
     before: HWND,
     last: Option<LastArea>,
+    /// The capture of the guide that is open for editing.
+    pub editing: Option<u32>,
 }
 
 impl Session {
     /// `again` selects the last area at once.
-    pub fn start(g: &Rc<Gfx>, look: Look, styles: Styles, last: Option<LastArea>, again: bool) -> std::result::Result<Self, String> {
+    #[allow(clippy::too_many_arguments)]
+    pub fn start(g: &Rc<Gfx>, look: Look, styles: Styles, last: Option<LastArea>, again: bool, steps_before: u32) -> std::result::Result<Self, String> {
         let screens = capture::screens()?;
         let windows = capture::windows();
         let frames = screens.monitors.iter().map(|m| capture::grab(*m)).collect::<std::result::Result<Vec<_>, _>>()?;
         let before = unsafe { GetForegroundWindow() };
-        let mut session = Self { overlays: vec![], look, busy: false, before, last };
+        let mut session = Self { overlays: vec![], look, busy: false, before, last, editing: None };
         for (m, frame) in screens.monitors.iter().zip(frames) {
             session.overlays.push(Overlay::open(g, *m, frame, styles).map_err(|e| e.to_string())?);
         }
         for o in &mut session.overlays {
+            o.editor.count_from(steps_before);
             o.editor.set_windows(windows.iter().filter_map(|w| w.within(o.monitor)).collect());
         }
         let chosen = if again { session.repeat() } else { None };
@@ -101,6 +107,24 @@ impl Session {
             o.show(&look, i == chosen.unwrap_or(screens.active)).map_err(|e| e.to_string())?;
         }
         Ok(session)
+    }
+
+    /// Opens a capture of the guide again, on a monitor of the same size. None if there is none.
+    pub fn reopen(g: &Rc<Gfx>, look: Look, styles: Styles, id: u32, source: &Source, steps_before: u32) -> std::result::Result<Option<Self>, String> {
+        let frame = Frame::from_png(&source.frame)?;
+        let screens = capture::screens()?;
+        let Some(m) = screens.monitors.iter().find(|m| (m.w, m.h) == (frame.width, frame.height)) else { return Ok(None) };
+        let mut o = Overlay::open(g, *m, frame, styles).map_err(|e| e.to_string())?;
+        o.editor.count_from(steps_before);
+        o.editor.restore(source.area, source.objects.clone());
+        let before = unsafe { GetForegroundWindow() };
+        o.show(&look, true).map_err(|e| e.to_string())?;
+        Ok(Some(Self { overlays: vec![o], look, busy: false, before, last: None, editing: Some(id) }))
+    }
+
+    /// The scale of the monitor with the area.
+    pub fn scale(&self) -> f64 {
+        self.overlays.iter().find(|o| o.editor.area().is_some()).map_or(1.0, |o| o.scale)
     }
 
     /// Selects the last area, if its monitor is still there. Returns that monitor.
@@ -251,6 +275,7 @@ impl Session {
                     return self.click(i, item);
                 }
             }
+            VK_G if free && !ctrl && !shift && !held => return self.click(i, Item::Guide),
             _ if free && !ctrl && !shift && !held && !win::pressed(VK_MENU) => {
                 if let Some(tool) = u8::try_from(key.0).ok().and_then(|k| layout::tool_for_key(k as char)) {
                     return self.click(i, Item::Tool(tool));
@@ -276,7 +301,7 @@ impl Session {
                     o.editor.redo()
                 }
             }
-            Item::Copy | Item::Save | Item::Pin => {
+            Item::Copy | Item::Save | Item::Pin | Item::Guide => {
                 o.editor.finish_typing();
             }
             _ => {}
@@ -287,6 +312,7 @@ impl Session {
             Item::Copy => Some(Action::Copy),
             Item::Save => Some(Action::Save),
             Item::Pin => Some(Action::Pin),
+            Item::Guide => Some(Action::Guide),
             Item::Cancel => Some(Action::Cancel),
             _ => None,
         }
@@ -895,6 +921,7 @@ impl Overlay {
             Item::Copy => t.copy,
             Item::Save => t.save,
             Item::Pin => t.pin,
+            Item::Guide => t.guide_add,
             Item::Cancel => t.cancel,
             Item::Divider => return Ok(()),
         };

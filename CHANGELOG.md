@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.12.0
+- Guides: press G to collect captures into a guide. Step numbers continue from one capture to the next.
+- In the guide window, give every step a title, a note and a link, change the order, or edit a capture again.
+- Export a guide as PDF or as one HTML file, both with links that can be clicked, or as one long image.
+
 ## v0.11.0
 - Click a window to select it. Enter, or "Capture last area again" in the tray menu, repeats the last area.
 - New tools: cover something completely with one colour, and numbered steps that count up.

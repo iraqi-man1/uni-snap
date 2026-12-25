@@ -3,7 +3,7 @@ use snap_core::{pt, Point, Rect};
 use std::cell::RefCell;
 use windows::core::{Result, HSTRING, PCWSTR};
 use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Gdi::HBRUSH;
+use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, HBRUSH, MONITORINFO, MONITOR_DEFAULTTOPRIMARY};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VIRTUAL_KEY};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -44,6 +44,19 @@ pub fn reduce_motion() -> bool {
 }
 pub fn message_box(text: &str) {
     unsafe { MessageBoxW(None, &HSTRING::from(text), windows::core::w!("Uni Snap"), MB_OK | MB_ICONERROR | MB_SETFOREGROUND) };
+}
+
+/// The primary monitor without its taskbar.
+pub fn work_area() -> RECT {
+    let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    let _ = unsafe { GetMonitorInfoW(MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY), &mut info) };
+    info.rcWork
+}
+
+/// Asks before something is lost. Must not run while the app's state is in use.
+pub fn confirm(owner: Option<HWND>, text: &str, rtl: bool) -> bool {
+    let side = if rtl { MB_RTLREADING | MB_RIGHT } else { MB_OK };
+    unsafe { MessageBoxW(owner, &HSTRING::from(text), windows::core::w!("Uni Snap"), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND | side) == IDYES }
 }
 
 type Task = Box<dyn FnOnce()>;

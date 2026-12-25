@@ -30,6 +30,65 @@ impl Frame {
         Ok(Self { width, height, rgba })
     }
 
+    /// Reads a PNG written by `to_png`.
+    pub fn from_png(data: &[u8]) -> Result<Self, String> {
+        let mut reader = png::Decoder::new(std::io::Cursor::new(data)).read_info().map_err(|e| e.to_string())?;
+        let mut rgb = vec![0; reader.output_buffer_size().ok_or("too large")?];
+        let info = reader.next_frame(&mut rgb).map_err(|e| e.to_string())?;
+        if (info.color_type, info.bit_depth) != (png::ColorType::Rgb, png::BitDepth::Eight) {
+            return Err("not one of our images".into());
+        }
+        let rgba = rgb.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+        Ok(Self { width: info.width, height: info.height, rgba })
+    }
+
+    /// Images one below the other, centred on `back` (0xRRGGBB).
+    pub fn stacked(parts: &[Frame], gap: u32, back: u32) -> Frame {
+        let width = parts.iter().map(|p| p.width).max().unwrap_or(1) + 2 * gap;
+        let height = parts.iter().map(|p| p.height + gap).sum::<u32>() + gap;
+        let fill = [(back >> 16) as u8, (back >> 8) as u8, back as u8, 255];
+        let mut rgba = fill.repeat(width as usize * height as usize);
+        let mut top = gap as usize;
+        for p in parts {
+            let left = (width - p.width) as usize / 2;
+            for (y, row) in p.rgba.chunks_exact(p.width as usize * 4).enumerate() {
+                let at = ((top + y) * width as usize + left) * 4;
+                rgba[at..at + row.len()].copy_from_slice(row);
+            }
+            top += (p.height + gap) as usize;
+        }
+        Frame { width, height, rgba }
+    }
+
+    /// Made smaller to fit, by averaging. Never made larger.
+    pub fn shrunk(&self, most: (u32, u32)) -> Frame {
+        let k = (most.0 as f64 / self.width as f64).min(most.1 as f64 / self.height as f64);
+        if k >= 1.0 {
+            return self.clone();
+        }
+        let (w, h) = (((self.width as f64 * k) as u32).max(1), ((self.height as f64 * k) as u32).max(1));
+        let part = |i: u32, n: u32, all: u32| {
+            let from = (i as u64 * all as u64 / n as u64) as usize;
+            from..((i as u64 + 1) * all as u64 / n as u64).max(from as u64 + 1) as usize
+        };
+        let mut rgba = Vec::with_capacity(w as usize * h as usize * 4);
+        for y in 0..h {
+            for x in 0..w {
+                let (mut sum, mut n) = ([0u32; 3], 0);
+                for sy in part(y, h, self.height) {
+                    for sx in part(x, w, self.width) {
+                        let i = (sy * self.width as usize + sx) * 4;
+                        (0..3).for_each(|c| sum[c] += self.rgba[i + c] as u32);
+                        n += 1;
+                    }
+                }
+                rgba.extend(sum.map(|s| (s / n) as u8));
+                rgba.push(255);
+            }
+        }
+        Frame { width: w, height: h, rgba }
+    }
+
     /// An exact copy of the pixels in `r` (relative to this frame). A rectangle that leaves the
     /// frame is an error, never a silently smaller image.
     pub fn crop(&self, r: Rect) -> Result<Frame, String> {
@@ -115,9 +174,29 @@ mod tests {
     }
 
     #[test]
+    fn shrinks_to_fit() {
+        let f = pattern(400, 100);
+        let s = f.shrunk((200, 200));
+        assert_eq!((s.width, s.height, s.rgba.len()), (200, 50, 40000));
+        assert_eq!(f.shrunk((1000, 1000)), f);
+        assert_eq!((pattern(1000, 1).shrunk((10, 10)).height), 1);
+    }
+
+    #[test]
+    fn stacks_images() {
+        let (a, b) = (pattern(4, 2), pattern(2, 1));
+        let s = Frame::stacked(&[a.clone(), b.clone()], 1, 0x102030);
+        assert_eq!((s.width, s.height), (6, 6));
+        assert_eq!(s.crop(Rect::new(1, 1, 4, 2)).unwrap(), a);
+        assert_eq!(s.crop(Rect::new(2, 4, 2, 1)).unwrap(), b);
+        assert_eq!(s.rgba[..4], [0x10, 0x20, 0x30, 255]);
+    }
+
+    #[test]
     fn png_round_trip_keeps_every_pixel() {
         let f = pattern(301, 97);
         let png = f.to_png().unwrap();
+        assert_eq!(Frame::from_png(&png).unwrap(), f);
         let mut reader = png::Decoder::new(std::io::Cursor::new(&png)).read_info().unwrap();
         let mut buf = vec![0; reader.output_buffer_size().unwrap()];
         let info = reader.next_frame(&mut buf).unwrap();

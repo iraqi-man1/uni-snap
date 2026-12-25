@@ -17,6 +17,7 @@ Everything stays on the device: no uploads, accounts or telemetry. A screenshot 
 | Enter, before an area is selected | Take the last area again |
 | Ctrl+S | Save as PNG |
 | Ctrl+Shift+S | Save straight into the folder chosen in Settings |
+| G | Add to the guide |
 | Ctrl+P | Pin the image on top of all windows (Esc closes it) |
 | V A T R H N P C | Select, arrow, text, rectangle, highlighter, number, pixelate, cover |
 | Arrow keys (Shift: 10 pixels) | Move the selected object, or the area |
@@ -27,6 +28,12 @@ Everything stays on the device: no uploads, accounts or telemetry. A screenshot 
 | Shift while dragging an arrow end | Snap to 15 degree steps |
 | Double-click a text | Edit it. Enter adds a line; Esc or a click outside ends typing |
 | Double-click the middle handle | Make the arrow straight |
+
+## Guides
+
+Press G instead of Enter to add a capture to the guide, and go on with the next one. Step numbers continue. The tray menu opens the guide, where every step can have a title, a note and a link. It exports to PDF, to one HTML file with the images inside, or to one long image.
+
+A guide lives in memory until you export it. Exports hold the finished images only: what you covered or pixelated is not in them. PDF text is drawn as an image, so it cannot be selected there; HTML has real text.
 
 ## Development
 

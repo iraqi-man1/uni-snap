@@ -8,18 +8,22 @@ mod capture;
 mod draw;
 mod export;
 mod gfx;
+mod guide;
 mod overlay;
 mod pin;
 mod settings;
 mod store;
 mod theme;
+mod toast;
 mod tray;
 mod update;
 mod win;
 
+use guide::{Ask, Export, GuideWindow};
 use overlay::{Action, Look, Session};
 use settings::{Facts, Settings, Wish};
 use snap_core::config::key_code;
+use snap_core::guide::{Guide, Source};
 use snap_core::{strings, Config, Lang, Rect, Theme};
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -27,6 +31,7 @@ use std::rc::Rc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Threading::CreateMutexW;
@@ -42,6 +47,7 @@ const UPDATE_TIMER: usize = 1;
 /// A second start asks the running app to show its settings.
 const WM_SHOW_SETTINGS: u32 = WM_APP + 4;
 /// Time for the tray menu to fade out, so it is not part of the screenshot.
+const WM_SHOW_GUIDE: u32 = WM_APP + 5;
 const MENU_FADE: Duration = Duration::from_millis(250);
 
 struct App {
@@ -50,6 +56,9 @@ struct App {
     config: Config,
     session: Option<Session>,
     pins: Vec<pin::Pin>,
+    guide: Guide,
+    guide_window: Option<GuideWindow>,
+    toast: Option<toast::Toast>,
     settings: Option<Settings>,
     hotkey_on: bool,
     autostart: bool,
@@ -126,10 +135,19 @@ impl App {
 
     /// `again` selects the last area at once.
     fn capture(&mut self, again: bool) {
+        if self.toast.is_some() {
+            // The message about the last capture must not be part of this one.
+            self.close_toast();
+            win::later(self.main, move || {
+                let _ = unsafe { DwmFlush() };
+                with(|a| a.capture(again));
+            });
+            return;
+        }
         match &self.session {
             Some(s) if s.busy => {}
             Some(_) => self.act(Action::Cancel),
-            None => match Session::start(&self.gfx, self.look(), self.config.styles, self.config.last_area, again) {
+            None => match Session::start(&self.gfx, self.look(), self.config.styles, self.config.last_area, again, self.guide.last_step()) {
                 Ok(s) => self.session = Some(s),
                 Err(e) => {
                     let text = format!("{}\n\n{e}", self.look().strings.capture_failed);
@@ -156,6 +174,38 @@ impl App {
             store::save(&self.config);
         }
         let image = draw::flatten(&self.gfx, &frame, area, &list);
+        if action == Action::Guide {
+            let (editing, scale) = (session.editing, session.scale());
+            let added = image.and_then(|image| {
+                let source = Source { frame: frame.to_png()?, area, objects: list, scale };
+                match editing.and_then(|id| self.guide.position(id)) {
+                    Some(i) => {
+                        let s = &mut self.guide.shots[i];
+                        (s.image, s.width, s.height, s.source) = (Rc::new(image.to_png()?), image.width, image.height, source);
+                        self.guide.unsaved = true;
+                        Ok((i + 1, self.look().strings.guide_changed))
+                    }
+                    None => Ok((self.guide.add(&image, source)?, self.look().strings.guide_added)),
+                }
+            });
+            let Ok((n, text)) = added else { return self.fail_save() };
+            self.end_capture();
+            self.recount();
+            if let Some(w) = &mut self.guide_window {
+                w.select(n - 1, &self.guide);
+            }
+            let text = text.replace("{v}", &n.to_string());
+            win::later(self.main, move || {
+                with(|app| {
+                    // With the guide in view there is nothing to tell.
+                    if app.guide_window.is_none() {
+                        app.close_toast();
+                        app.toast = toast::Toast::open(&app.gfx, app.look(), text).ok();
+                    }
+                });
+            });
+            return;
+        }
         if action == Action::Copy {
             match image.and_then(export::copy) {
                 Ok(()) => self.end_capture(),
@@ -192,7 +242,7 @@ impl App {
         session.busy = true;
         win::later(self.main, move || {
             // The dialog handles messages while it is open, so the app's state is not in use here.
-            let saved = image.and_then(|image| match ask_for_file(hwnd)? {
+            let saved = image.and_then(|image| match ask_for_file(hwnd, &file_name(), COMDLG_FILTERSPEC { pszName: w!("PNG"), pszSpec: w!("*.png") }, w!("png"))? {
                 Some(path) => export::save_png(&image, &path).map(|()| true),
                 None => Ok(false),
             });
@@ -208,6 +258,101 @@ impl App {
                 }
             });
         });
+    }
+
+    fn close_toast(&mut self) {
+        if let Some(t) = self.toast.take() {
+            win::later(self.main, move || unsafe {
+                let _ = DestroyWindow(t.hwnd);
+            });
+        }
+    }
+
+    /// Counts the step numbers of the guide again and shows the result.
+    fn recount(&mut self) {
+        let changed = self.guide.renumber();
+        guide::redo_images(&self.gfx, &mut self.guide, &changed);
+        if let Some(w) = &mut self.guide_window {
+            w.arrange(&self.guide);
+        }
+    }
+
+    fn open_guide(&mut self) {
+        if let Some(w) = &self.guide_window {
+            unsafe {
+                let _ = ShowWindow(w.hwnd, SW_SHOWNORMAL);
+                let _ = SetForegroundWindow(w.hwnd);
+            }
+            return;
+        }
+        self.guide_window = GuideWindow::open(&self.gfx, self.look(), &self.guide).ok();
+    }
+
+    fn guide_ask(&mut self, ask: Ask) {
+        let look = self.look();
+        let Some(owner) = self.guide_window.as_ref().map(|w| w.hwnd) else { return };
+        match ask {
+            // The captures stay: the tray menu opens the guide again.
+            Ask::Close => {
+                if let Some(w) = self.guide_window.take() {
+                    win::later(self.main, move || w.close());
+                }
+            }
+            Ask::Reordered => self.recount(),
+            Ask::Edit(id) if self.session.is_none() => {
+                let Some(i) = self.guide.position(id) else { return };
+                let source = self.guide.shots[i].source.clone();
+                match Session::reopen(&self.gfx, look, self.config.styles, id, &source, self.guide.last_step()) {
+                    Ok(Some(s)) => self.session = Some(s),
+                    _ => self.guide_message(look.strings.guide_no_edit),
+                }
+            }
+            Ask::Edit(_) => {}
+            Ask::Clear => win::later(self.main, move || {
+                if with(|a| a.guide.unsaved) != Some(true) || win::confirm(Some(owner), look.strings.guide_lost, look.rtl) {
+                    with(|a| {
+                        a.guide = Guide::default();
+                        if let Some(w) = &mut a.guide_window {
+                            w.fill(&a.guide);
+                            w.arrange(&a.guide);
+                        }
+                    });
+                }
+            }),
+            Ask::Export(kind) => {
+                win::set_cursor(IDC_WAIT);
+                let made = guide::export(&self.gfx, &self.guide, kind, self.config.lang, look.strings);
+                win::set_cursor(IDC_ARROW);
+                let data = match made {
+                    Ok(d) => d,
+                    Err(text) => return self.guide_message(text),
+                };
+                let title = snap_core::name::safe_name(&self.guide.title);
+                win::later(self.main, move || {
+                    let (name, pattern, ending) = match kind {
+                        Export::Pdf => (w!("PDF"), w!("*.pdf"), w!("pdf")),
+                        Export::Html => (w!("HTML"), w!("*.html"), w!("html")),
+                        Export::Png => (w!("PNG"), w!("*.png"), w!("png")),
+                    };
+                    let saved = match ask_for_file(owner, &title, COMDLG_FILTERSPEC { pszName: name, pszSpec: pattern }, ending) {
+                        Ok(Some(path)) => std::fs::write(path, data).map(|()| true).map_err(|e| e.to_string()),
+                        Ok(None) => Ok(false),
+                        Err(e) => Err(e),
+                    };
+                    with(|a| match saved {
+                        Ok(done) => a.guide.unsaved &= !done,
+                        Err(_) => a.guide_message(look.strings.save_failed),
+                    });
+                });
+            }
+        }
+    }
+
+    fn guide_message(&mut self, text: &'static str) {
+        if let Some(w) = &mut self.guide_window {
+            w.message = Some(text);
+            win::redraw(w.hwnd);
+        }
     }
 
     fn fail_save(&mut self) {
@@ -249,8 +394,14 @@ impl App {
                     self.settings(|s, _| s.taken(&keys));
                 }
             }
-            Wish::Lang(l) => self.config.lang = l,
-            Wish::Theme(t) => self.config.theme = t,
+            Wish::Lang(l) => {
+                self.config.lang = l;
+                self.restyle_guide();
+            }
+            Wish::Theme(t) => {
+                self.config.theme = t;
+                self.restyle_guide();
+            }
             Wish::Autostart(on) => {
                 autostart::set(on);
                 self.config.autostart_decided = true;
@@ -275,6 +426,18 @@ impl App {
             }
             Wish::CheckUpdates => self.check_updates(),
             Wish::InstallUpdate => {
+                if self.guide.unsaved {
+                    let (look, main) = (self.look(), self.main);
+                    win::later(main, move || {
+                        if win::confirm(None, look.strings.guide_lost, look.rtl) {
+                            with(|a| {
+                                a.guide.unsaved = false;
+                                a.wish(Wish::InstallUpdate);
+                            });
+                        }
+                    });
+                    return;
+                }
                 if let update::State::Available(r) = std::mem::replace(&mut self.update, update::State::Downloading) {
                     update::start_install(self.main, *r);
                 }
@@ -282,6 +445,13 @@ impl App {
         }
         store::save(&self.config);
         self.refresh_settings();
+    }
+
+    fn restyle_guide(&mut self) {
+        let look = self.look();
+        if let Some(w) = &mut self.guide_window {
+            w.restyle(look, &self.guide);
+        }
     }
 
     fn check_updates(&mut self) {
@@ -348,14 +518,13 @@ fn ask_for_folder(owner: HWND) -> windows::core::Result<Option<PathBuf>> {
 }
 
 /// Windows' own save dialog. None when the user closed it.
-fn ask_for_file(owner: HWND) -> Result<Option<PathBuf>, String> {
-    let name = file_name();
+fn ask_for_file(owner: HWND, name: &str, kind: COMDLG_FILTERSPEC, ending: PCWSTR) -> Result<Option<PathBuf>, String> {
     let ask = || -> windows::core::Result<Option<PathBuf>> {
         unsafe {
             let dialog: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)?;
-            dialog.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("PNG"), pszSpec: w!("*.png") }])?;
-            dialog.SetDefaultExtension(w!("png"))?;
-            dialog.SetFileName(&HSTRING::from(name.as_str()))?;
+            dialog.SetFileTypes(&[kind])?;
+            dialog.SetDefaultExtension(ending)?;
+            dialog.SetFileName(&HSTRING::from(name))?;
             dialog.SetOptions(dialog.GetOptions()? | FOS_OVERWRITEPROMPT | FOS_FORCEFILESYSTEM)?;
             answer(&dialog, owner)
         }
@@ -365,9 +534,9 @@ fn ask_for_file(owner: HWND) -> Result<Option<PathBuf>, String> {
 
 /// Opens the tray menu. Runs outside the app's state, because the menu handles messages itself.
 fn tray_menu() {
-    let state = with(|a| (a.main, a.look(), matches!(a.update, update::State::Available(_)), a.config.last_area.is_some()));
-    let Some((main, look, update, again)) = state else { return };
-    match tray::menu(main, look.strings, look.rtl, update, again) {
+    let state = with(|a| (a.main, a.look(), matches!(a.update, update::State::Available(_)), a.config.last_area.is_some(), a.guide.shots.len()));
+    let Some((main, look, update, again, shots)) = state else { return };
+    match tray::menu(main, look.strings, look.rtl, update, again, shots) {
         Some(tray::Choice::Capture) => {
             std::thread::sleep(MENU_FADE);
             with(App::toggle_capture);
@@ -379,7 +548,14 @@ fn tray_menu() {
         Some(tray::Choice::Settings) => {
             with(App::open_settings);
         }
-        Some(tray::Choice::Quit) => unsafe { PostQuitMessage(0) },
+        Some(tray::Choice::Guide) => {
+            with(App::open_guide);
+        }
+        Some(tray::Choice::Quit) => {
+            if with(|a| a.guide.unsaved) != Some(true) || win::confirm(None, look.strings.guide_lost, look.rtl) {
+                unsafe { PostQuitMessage(0) }
+            }
+        }
         None => {}
     }
 }
@@ -403,11 +579,15 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         WM_SHOW_SETTINGS => {
             with(App::open_settings);
         }
+        WM_SHOW_GUIDE => {
+            with(App::open_guide);
+        }
         // Windows switched between light and dark.
         WM_SETTINGCHANGE => {
             with(|a| {
                 if a.config.theme == Theme::System {
                     a.refresh_settings();
+                    a.restyle_guide();
                 }
             });
         }
@@ -455,6 +635,34 @@ unsafe extern "system" fn settings_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
     handled.flatten().unwrap_or_else(|| unsafe { DefWindowProcW(hwnd, msg, wp, lp) })
 }
 
+unsafe extern "system" fn guide_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let handled = with(|a| {
+        let w = a.guide_window.as_mut().filter(|w| w.hwnd == hwnd)?;
+        let (result, ask) = w.message_in(&mut a.guide, msg, wp, lp);
+        if let Some(ask) = ask {
+            a.guide_ask(ask);
+        }
+        result
+    });
+    handled.flatten().unwrap_or_else(|| unsafe { DefWindowProcW(hwnd, msg, wp, lp) })
+}
+
+unsafe extern "system" fn toast_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let handled = with(|a| {
+        let (result, close, open) = a.toast.as_mut().filter(|t| t.hwnd == hwnd)?.message(msg);
+        if close {
+            a.close_toast();
+        }
+        if open {
+            win::later(a.main, || {
+                with(App::open_guide);
+            });
+        }
+        result
+    });
+    handled.flatten().unwrap_or_else(|| unsafe { DefWindowProcW(hwnd, msg, wp, lp) })
+}
+
 unsafe extern "system" fn pin_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let handled = with(|a| {
         let i = a.pins.iter().position(|p| p.hwnd == hwnd)?;
@@ -476,13 +684,17 @@ fn main() {
         if GetLastError() == ERROR_ALREADY_EXISTS {
             if let Ok(running) = FindWindowW(MAIN_CLASS, None) {
                 let _ = AllowSetForegroundWindow(ASFW_ANY);
-                let _ = PostMessageW(Some(running), WM_SHOW_SETTINGS, WPARAM(0), LPARAM(0));
+                // "uni-snap.exe --guide" opens the guide of the running app.
+                let guide = std::env::args().any(|a| a == "--guide");
+                let _ = PostMessageW(Some(running), if guide { WM_SHOW_GUIDE } else { WM_SHOW_SETTINGS }, WPARAM(0), LPARAM(0));
             }
             return;
         }
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         win::register(MAIN_CLASS, main_proc, WNDCLASS_STYLES(0));
         win::register(overlay::CLASS, overlay_proc, CS_DBLCLKS);
+        win::register(guide::CLASS, guide_proc, CS_DBLCLKS);
+        win::register(toast::CLASS, toast_proc, WNDCLASS_STYLES(0));
         win::register(pin::CLASS, pin_proc, CS_DBLCLKS);
         win::register(settings::CLASS, settings_proc, WNDCLASS_STYLES(0));
 
@@ -500,6 +712,9 @@ fn main() {
             config: stored.unwrap_or_default(),
             session: None,
             pins: vec![],
+            guide: Guide::default(),
+            guide_window: None,
+            toast: None,
             settings: None,
             hotkey_on: false,
             autostart: false,
@@ -523,6 +738,19 @@ fn main() {
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            // Tab leaves a text field of the guide, which would otherwise keep it.
+            if msg.message == WM_KEYDOWN && msg.wParam.0 as u16 == VK_TAB.0 {
+                let moved = with(|a| match &mut a.guide_window {
+                    Some(w) if w.hwnd == msg.hwnd || IsChild(w.hwnd, msg.hwnd).as_bool() => {
+                        w.tab(&a.guide, win::pressed(VK_SHIFT));
+                        true
+                    }
+                    _ => false,
+                });
+                if moved == Some(true) {
+                    continue;
+                }
+            }
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }

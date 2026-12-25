@@ -9,6 +9,9 @@ pub struct History<T> {
 }
 
 impl<T: Clone + PartialEq + Default> History<T> {
+    pub fn new(present: T) -> Self {
+        Self { present, ..Self::default() }
+    }
     pub fn present(&self) -> &T {
         &self.present
     }
