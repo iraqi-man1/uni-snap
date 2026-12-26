@@ -45,6 +45,10 @@ pub struct Config {
     pub last_area: Option<LastArea>,
     /// Where Ctrl+Shift+S saves. Empty: a folder in Pictures.
     pub save_folder: String,
+    /// Ask before closing a capture or deleting something.
+    pub confirm: bool,
+    /// Steps of a guide number themselves.
+    pub auto_number: bool,
     /// Look for updates by itself. Off until the user turns it on: it is the only network use.
     pub auto_update: bool,
     /// When GitHub was last asked, in seconds since 1970.
@@ -61,6 +65,8 @@ impl Default for Config {
             styles: Styles::default(),
             last_area: None,
             save_folder: String::new(),
+            confirm: true,
+            auto_number: true,
             auto_update: false,
             update_checked: 0,
         }
@@ -173,6 +179,7 @@ mod tests {
         let c = Config::parse(r#"{"hotkey":"F9","lang":"en","later":1}"#);
         assert_eq!((c.hotkey.as_str(), c.lang), ("F9", Lang::En));
         assert_eq!(Config::parse(&c.to_json()), c);
+        assert!(c.confirm && c.auto_number);
         assert!(!c.autostart_decided, "a file from an older version gets the default once");
     }
 }

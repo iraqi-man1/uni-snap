@@ -60,7 +60,21 @@ strings! {
     system: "تلقائي", "System";
     autostart: "التشغيل مع ويندوز", "Start with Windows";
 
-    guide_add: "أضف للشرح (G)", "Add to guide (G)";
+    next: "حفظ والتالي", "Save & next";
+    guide_add: "احفظ هذه اللقطة وانتقل إلى التالية (G)", "Save this capture and go on to the next (G)";
+    strip_count: "لقطات محفوظة: {v}", "Saved captures: {v}";
+    strip_open: "إنهاء وتصدير", "Finish & export";
+    ask_close: "هل تريد إغلاق هذه اللقطة؟ لن تُحفظ.", "Close this capture? It will not be saved.";
+    ask_delete: "هل تريد حذف العنصر المحدد؟", "Delete the selected object?";
+    ask_shot: "هل تريد حذف هذه اللقطة من الشرح؟", "Delete this capture from the guide?";
+    ask_pin: "هل تريد إغلاق الصورة المثبتة؟", "Close the pinned image?";
+    yes_close: "إغلاق", "Close";
+    yes_delete: "حذف", "Delete";
+    no_back: "رجوع", "Go back";
+    confirm: "اسأل قبل الإغلاق والحذف", "Ask before closing and deleting";
+    guide_auto_on: "✓ ترقيم تلقائي", "✓ Automatic numbers";
+    guide_auto_off: "ترقيم يدوي", "My own numbers";
+    guide_number: "الرقم", "Number";
     read: "استخراج النص (O)", "Copy the text in it (O)";
     read_done: "نُسخ النص ({v} حرف).", "Text copied ({v} characters).";
     read_none: "لا يوجد نص واضح في هذه المنطقة.", "No readable text in this area.";
@@ -70,12 +84,12 @@ strings! {
     long_running: "جارٍ التمرير والالتقاط… اضغط Esc للتوقف.", "Scrolling and capturing… Press Esc to stop.";
     long_done: "نُسخت اللقطة الطويلة ({v}). اضغط هنا لحفظها.", "Long capture copied ({v}). Click to save it.";
     long_still: "لم تتحرك الصفحة، فنُسخت المنطقة كما هي.", "The page did not move, so the area was copied as it is.";
-    guide_added: "أضيفت اللقطة {v} للشرح. اضغط هنا لفتحه.", "Capture {v} added to the guide. Click to open it.";
+    guide_added: "حُفظت اللقطة {v}. انتقل إلى المكان التالي ثم اضغط {k}", "Capture {v} saved. Go to the next place, then press {k}";
     guide_changed: "تعدّلت اللقطة {v}. اضغط هنا لفتح الشرح.", "Capture {v} was changed. Click to open the guide.";
     tray_guide: "الشرح ({v})…", "Guide ({v})…";
     guide_window: "الشرح", "Guide";
     guide_title: "عنوان الشرح", "Title of the guide";
-    guide_empty: "الشرح فارغ. التقط الشاشة، ثم اضغط G أو زر «أضف للشرح».", "The guide is empty. Capture the screen, then press G or the \"Add to guide\" button.";
+    guide_empty: "الشرح فارغ. التقط الشاشة، ثم اضغط زر «حفظ والتالي».", "The guide is empty. Capture the screen, then press \"Save & next\".";
     guide_up: "↑ أعلى", "↑ Up";
     guide_down: "↓ أسفل", "↓ Down";
     guide_edit: "تعديل", "Edit";

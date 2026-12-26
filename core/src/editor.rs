@@ -221,6 +221,17 @@ impl Editor {
     pub fn count_from(&mut self, steps_before: u32) {
         self.steps_before = steps_before;
     }
+    /// Changes the number of the selected step. The next new step counts on from the highest one.
+    pub fn change_step(&mut self, by: i32) -> bool {
+        let Some(o) = self.find(self.selected).cloned() else { return false };
+        let Shape::Step { at, n } = o.shape else { return false };
+        let n = n.saturating_add_signed(by).clamp(1, 999);
+        self.commit(Rc::new(Annotation { shape: Shape::Step { at, n }, ..(*o).clone() }));
+        true
+    }
+    pub fn has_selected(&self) -> bool {
+        self.find(self.selected).is_some()
+    }
     /// Opens a finished capture again. What it held then is its first state.
     pub fn restore(&mut self, area: Rect, objects: List) {
         self.area = Some(area);
@@ -900,6 +911,12 @@ mod tests {
         [300.0, 400.0, 500.0].into_iter().for_each(|x| click(&mut e, x));
         let numbers = |e: &Editor| e.objects().iter().map(|o| if let Shape::Step { n, .. } = o.shape { n } else { 0 }).collect::<Vec<_>>();
         assert_eq!(numbers(&e), [1, 2, 3]);
+        e.change_step(3);
+        assert_eq!(numbers(&e), [1, 2, 6]);
+        e.change_step(-50);
+        assert_eq!(numbers(&e), [1, 2, 1], "never below one");
+        e.undo();
+        e.undo();
         let mut later = editor();
         later.count_from(3);
         later.set_tool(Tool::Draw(Kind::Step));

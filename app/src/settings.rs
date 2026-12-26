@@ -30,6 +30,7 @@ pub enum Wish {
     Lang(Lang),
     Theme(Theme),
     Autostart(bool),
+    Confirm(bool),
     ChooseFolder,
     AutoUpdate(bool),
     CheckUpdates,
@@ -135,10 +136,11 @@ impl Settings {
 
     fn at(&self, p: Point) -> Option<Part> {
         // A switch is small, so its label works too.
-        self.parts.iter().find(|(part, a)| a.contains(p) && (part.is_control() || matches!(part, Part::AutostartLabel | Part::AutoUpdateLabel))).map(|(p, _)| {
+        self.parts.iter().find(|(part, a)| a.contains(p) && (part.is_control() || matches!(part, Part::AutostartLabel | Part::AutoUpdateLabel | Part::ConfirmLabel))).map(|(p, _)| {
             match p {
                 Part::AutostartLabel => Part::Autostart,
                 Part::AutoUpdateLabel => Part::AutoUpdate,
+                Part::ConfirmLabel => Part::Confirm,
                 p => *p,
             }
         })
@@ -254,6 +256,7 @@ impl Settings {
             Part::Lang(l) => Wish::Lang(l),
             Part::Theme(t) => Wish::Theme(t),
             Part::Autostart => Wish::Autostart(!facts.autostart),
+            Part::Confirm => Wish::Confirm(!facts.config.confirm),
             Part::FolderButton => Wish::ChooseFolder,
             Part::AutoUpdate => Wish::AutoUpdate(!facts.config.auto_update),
             Part::UpdateButton => match facts.update {
@@ -362,6 +365,8 @@ impl Settings {
                     };
                     segment(a, part, text, config.theme == x)?;
                 }
+                Part::ConfirmLabel => c.text(t.confirm, *a, face(13.5, false, Align::Start), colors.fg)?,
+                Part::Confirm => switch(a, config.confirm)?,
                 Part::FolderLabel => c.text(t.folder, *a, face(13.5, false, Align::Start), colors.fg)?,
                 Part::Folder => {
                     // The end of a path says more than its beginning.

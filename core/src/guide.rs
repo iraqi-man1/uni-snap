@@ -24,19 +24,47 @@ pub struct Shot {
     pub title: String,
     pub note: String,
     pub url: String,
+    /// The number the user gave this step. Used only without automatic numbers; may be empty.
+    pub number: String,
+    /// Small, for the row of saved captures on screen.
+    pub thumb: Rc<Frame>,
     pub source: Source,
 }
 
-#[derive(Default)]
+/// The largest size of `Shot::thumb`.
+pub const THUMB: (u32, u32) = (144, 88);
+
 pub struct Guide {
     pub title: String,
     pub shots: Vec<Shot>,
     /// Something would be lost if the app quit now.
     pub unsaved: bool,
     last_id: u32,
+    /// Steps and their circles number themselves in their order.
+    pub auto: bool,
+}
+
+impl Default for Guide {
+    fn default() -> Self {
+        Self { title: String::new(), shots: vec![], unsaved: false, last_id: 0, auto: true }
+    }
 }
 
 impl Guide {
+    /// What stands before the title of a step. Empty when the user left it out.
+    pub fn number(&self, i: usize) -> String {
+        if self.auto { (i + 1).to_string() } else { self.shots[i].number.trim().to_string() }
+    }
+
+    /// Going over to own numbers starts with the ones shown so far.
+    pub fn set_auto(&mut self, auto: bool) {
+        if self.auto && !auto {
+            self.shots.iter_mut().enumerate().for_each(|(i, s)| s.number = (i + 1).to_string());
+        }
+        self.unsaved |= self.auto != auto && !self.shots.is_empty();
+        self.auto = auto;
+    }
+
     /// Adds a capture at the end and returns its number.
     pub fn add(&mut self, image: &Frame, source: Source) -> Result<usize, String> {
         self.last_id += 1;
@@ -48,6 +76,8 @@ impl Guide {
             title: String::new(),
             note: String::new(),
             url: String::new(),
+            number: (self.shots.len() + 1).to_string(),
+            thumb: Rc::new(image.shrunk(THUMB)),
             source,
         });
         self.unsaved = true;
@@ -74,6 +104,9 @@ impl Guide {
     /// Counts the step numbers through all captures in their present order. Returns the captures
     /// whose image must be made again.
     pub fn renumber(&mut self) -> Vec<usize> {
+        if !self.auto {
+            return vec![];
+        }
         let mut next = 0;
         let mut changed = Vec::new();
         for (i, shot) in self.shots.iter_mut().enumerate() {
@@ -163,6 +196,20 @@ pub(crate) mod tests {
         g.shots.remove(0);
         assert_eq!(g.renumber(), [0]);
         assert_eq!(numbers(&g), [vec![1, 2], vec![]]);
+    }
+
+    #[test]
+    fn numbers_are_automatic_or_the_users_own() {
+        let mut g = guide(&[&[1], &[2], &[3]]);
+        g.set_auto(false);
+        g.shots[1].number = " 2-b ".into();
+        g.shots[2].number = String::new();
+        g.move_shot(1, 0);
+        assert_eq!([0, 1, 2].map(|i| g.number(i)), ["2-b", "1", ""]);
+        assert!(g.renumber().is_empty(), "own numbers stay as they are");
+        g.set_auto(true);
+        assert_eq!([0, 1, 2].map(|i| g.number(i)), ["1", "2", "3"]);
+        assert_eq!(g.renumber(), [0, 1]);
     }
 
     #[test]

@@ -22,7 +22,7 @@ mod update;
 mod win;
 
 use guide::{Ask, Export, GuideWindow};
-use overlay::{Action, Look, Session};
+use overlay::{Action, Look, Pending, Saved, Session};
 use settings::{Facts, Settings, Wish};
 use snap_core::config::key_code;
 use snap_core::guide::{Guide, Source};
@@ -152,11 +152,19 @@ impl App {
             });
             return;
         }
-        match &self.session {
+        match &mut self.session {
             Some(s) if s.busy => {}
-            Some(_) => self.act(Action::Cancel),
+            Some(s) => {
+                if let Some(action) = s.request(0, Pending::Close) {
+                    self.act(action);
+                }
+            }
             None => match Session::start(&self.gfx, self.look(), self.config.styles, self.config.last_area, again, self.guide.last_step()) {
-                Ok(s) => self.session = Some(s),
+                Ok(mut s) => {
+                    s.confirm = self.config.confirm;
+                    s.show_saved(Saved { count: self.guide.shots.len(), thumbs: self.guide.shots.iter().map(|s| s.thumb.clone()).collect() });
+                    self.session = Some(s);
+                }
                 Err(e) => {
                     let text = format!("{}\n\n{e}", self.look().strings.capture_failed);
                     win::later(self.main, move || win::message_box(&text));
@@ -172,8 +180,14 @@ impl App {
             self.config.styles = styles;
             store::save(&self.config);
         }
-        if action == Action::Cancel {
-            return self.end_capture();
+        if action == Action::Cancel || action == Action::OpenGuide {
+            self.end_capture();
+            if action == Action::OpenGuide {
+                win::later(self.main, || {
+                    with(App::open_guide);
+                });
+            }
+            return;
         }
         let Some((hwnd, frame, area, list)) = session.result() else { return };
         let selected = session.selected();
@@ -210,6 +224,7 @@ impl App {
                     Some(i) => {
                         let s = &mut self.guide.shots[i];
                         (s.image, s.width, s.height, s.source) = (Rc::new(image.to_png()?), image.width, image.height, source);
+                        s.thumb = Rc::new(image.shrunk(snap_core::guide::THUMB));
                         self.guide.unsaved = true;
                         Ok((i + 1, self.look().strings.guide_changed))
                     }
@@ -222,7 +237,8 @@ impl App {
             if let Some(w) = &mut self.guide_window {
                 w.select(n - 1, &self.guide);
             }
-            let text = text.replace("{v}", &n.to_string());
+            let keys = snap_core::config::hotkey_labels(&self.config.hotkey).join("+");
+            let text = text.replace("{v}", &n.to_string()).replace("{k}", &keys);
             win::later(self.main, move || {
                 with(|app| {
                     // With the guide in view there is nothing to tell.
@@ -360,11 +376,37 @@ impl App {
                 }
             }
             Ask::Reordered => self.recount(),
+            Ask::Auto => {
+                self.config.auto_number = self.guide.auto;
+                store::save(&self.config);
+                self.recount();
+            }
+            Ask::Delete(id) => {
+                let ask = self.config.confirm;
+                win::later(self.main, move || {
+                    if ask && !win::confirm(Some(owner), look.strings.ask_shot, look.rtl) {
+                        return;
+                    }
+                    with(|a| {
+                        let Some(i) = a.guide.position(id) else { return };
+                        a.guide.shots.remove(i);
+                        a.guide.unsaved = !a.guide.shots.is_empty();
+                        if let Some(w) = &mut a.guide_window {
+                            w.arrange(&a.guide);
+                            w.fill(&a.guide);
+                        }
+                        a.recount();
+                    });
+                });
+            }
             Ask::Edit(id) if self.session.is_none() => {
                 let Some(i) = self.guide.position(id) else { return };
                 let source = self.guide.shots[i].source.clone();
                 match Session::reopen(&self.gfx, look, self.config.styles, id, &source, self.guide.last_step()) {
-                    Ok(Some(s)) => self.session = Some(s),
+                    Ok(Some(mut s)) => {
+                        s.confirm = self.config.confirm;
+                        self.session = Some(s);
+                    }
                     _ => self.guide_message(look.strings.guide_no_edit),
                 }
             }
@@ -373,6 +415,7 @@ impl App {
                 if with(|a| a.guide.unsaved) != Some(true) || win::confirm(Some(owner), look.strings.guide_lost, look.rtl) {
                     with(|a| {
                         a.guide = Guide::default();
+                        a.guide.auto = a.config.auto_number;
                         if let Some(w) = &mut a.guide_window {
                             w.fill(&a.guide);
                             w.arrange(&a.guide);
@@ -481,6 +524,7 @@ impl App {
                 });
                 return;
             }
+            Wish::Confirm(on) => self.config.confirm = on,
             Wish::AutoUpdate(on) => {
                 self.config.auto_update = on;
                 self.plan_updates();
@@ -751,8 +795,16 @@ unsafe extern "system" fn pin_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         let i = a.pins.iter().position(|p| p.hwnd == hwnd)?;
         let (result, close) = a.pins[i].message(msg, wp, lp);
         if close {
-            let p = a.pins.remove(i);
-            win::later(a.main, move || p.close());
+            let (ask, look, hwnd) = (a.config.confirm, a.look(), a.pins[i].hwnd);
+            win::later(a.main, move || {
+                if ask && !win::confirm(Some(hwnd), look.strings.ask_pin, look.rtl) {
+                    return;
+                }
+                let gone = with(|a| a.pins.iter().position(|p| p.hwnd == hwnd).map(|i| a.pins.remove(i)));
+                if let Some(p) = gone.flatten() {
+                    p.close();
+                }
+            });
         }
         result
     });
@@ -815,6 +867,7 @@ fn main() {
         if app.config.auto_update {
             SetTimer(Some(main), UPDATE_TIMER, 4000, None);
         }
+        app.guide.auto = app.config.auto_number;
         APP.set(Some(app));
         if first_start || !ready {
             with(App::open_settings);

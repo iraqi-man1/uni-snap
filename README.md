@@ -17,13 +17,14 @@ Everything stays on the device: no uploads, accounts or telemetry. A screenshot 
 | Enter, before an area is selected | Take the last area again |
 | Ctrl+S | Save as PNG |
 | Ctrl+Shift+S | Save straight into the folder chosen in Settings |
-| G | Add to the guide |
+| G, or the "Save & next" button | Save the capture for the guide and go on to the next |
+| + and - | Change the number of the selected step |
 | O | Copy the text in the image (Arabic needs the Arabic language in Windows) |
 | L | Long capture: scrolls the page and joins it into one image (Esc stops) |
 | Ctrl+P | Pin the image on top of all windows (Esc closes it) |
 | V A T R H N P C | Select, arrow, text, rectangle, highlighter, number, pixelate, cover |
 | Arrow keys (Shift: 10 pixels) | Move the selected object, or the area |
-| Esc | Drop the drag in progress, or cancel the capture |
+| Esc | Drop the drag in progress, or close the capture (asks first) |
 | Ctrl+Z, Ctrl+Y | Undo, redo |
 | Delete | Remove the selected object |
 | Tab, Space | Move through the toolbar and press a button |
@@ -33,7 +34,7 @@ Everything stays on the device: no uploads, accounts or telemetry. A screenshot 
 
 ## Guides
 
-Press G instead of Enter to add a capture to the guide, and go on with the next one. Step numbers continue. The tray menu opens the guide, where every step can have a title, a note and a link. It exports to PDF, to one HTML file with the images inside, or to one long image.
+Press G instead of Enter to add a capture to the guide, and go on with the next one. Step numbers continue, and the captures saved so far are shown on screen. The tray menu opens the guide, where every step can have a number of your own, a title, a note and a link. It exports to PDF, to one HTML file with the images inside, or to one long image.
 
 A guide lives in memory until you export it. Exports hold the finished images only: what you covered or pixelated is not in them. PDF text is drawn as an image, so it cannot be selected there; HTML has real text.
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.14.0
+- Uni Snap asks before it closes a capture, deletes something or closes a pinned image. Esc twice in a row never loses a capture. This can be turned off in Settings.
+- "Save & next": saves the capture and gets out of the way. Go to the next place, press the hotkey, and go on. The captures saved so far are shown at the top of the screen.
+- Steps of a guide number themselves, or you write your own numbers. The keys + and - change a number circle.
+
 ## v0.13.0
 - Copy the text in an image (O), read on this computer without the internet. Arabic needs the Arabic language installed in Windows.
 - Long captures (L): Uni Snap scrolls the page and joins it into one image.

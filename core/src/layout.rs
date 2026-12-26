@@ -9,6 +9,8 @@ pub const MARGIN: f64 = 8.0;
 const PAD: f64 = 5.0;
 pub const BUTTON: f64 = 34.0;
 const SWATCH: f64 = 30.0;
+/// The button that saves a capture and goes on has room for words.
+const NEXT: f64 = 118.0;
 const SPACE: f64 = 4.0;
 const DIVIDER: f64 = 13.0;
 
@@ -74,7 +76,11 @@ pub fn toolbar(sel: Area, screen: (f64, f64), scale: f64, rtl: bool) -> Toolbar 
     let most = screen.0 / scale - 2.0 * MARGIN;
     let (mut items, mut x, mut y, mut width) = (Vec::new(), PAD, PAD, 0.0f64);
     for group in groups() {
-        let each = |i: &Item| if matches!(i, Item::Color(_)) { SWATCH } else { BUTTON };
+        let each = |i: &Item| match i {
+            Item::Color(_) => SWATCH,
+            Item::Guide => NEXT,
+            _ => BUTTON,
+        };
         let size: f64 = group.iter().map(|i| each(i) + SPACE).sum::<f64>() - SPACE;
         if x > PAD {
             if x + DIVIDER + size + PAD > most {
@@ -146,6 +152,53 @@ pub fn place_label(sel: Area, size: (f64, f64), screen: (f64, f64), scale: f64, 
     Area::new(x, y, w, h)
 }
 
+/// A question over the capture: the panel, its text, and the buttons for yes and no.
+pub fn question(screen: (f64, f64), scale: f64, rtl: bool) -> [Area; 4] {
+    let (w, h) = (400.0, 156.0);
+    let (x, y) = ((screen.0 / scale - w) / 2.0, (screen.1 / scale - h) / 2.0);
+    let mut all = [Area::new(0.0, 0.0, w, h), Area::new(24.0, 18.0, w - 48.0, 60.0), Area::new(24.0, 98.0, 168.0, 38.0), Area::new(208.0, 98.0, 168.0, 38.0)];
+    for a in &mut all {
+        if rtl {
+            mirror(a, w);
+        }
+        *a = Area::new((x + a.x) * scale, (y + a.y) * scale, a.w * scale, a.h * scale);
+    }
+    all
+}
+
+/// The row of captures saved so far: newest last, with a button that opens the guide.
+pub struct Strip {
+    pub area: Area,
+    pub shots: Vec<Area>,
+    pub text: Area,
+    pub button: Area,
+}
+
+/// At the top of the screen, else at the bottom, else nowhere: it never covers what is in use.
+pub fn strip(screen: (f64, f64), scale: f64, rtl: bool, count: usize, in_use: &[Area]) -> Option<Strip> {
+    let shown = count.min(5);
+    let (shot, h) = (78.0, 64.0);
+    let w = 12.0 + shown as f64 * shot + 150.0 + 130.0 + 10.0;
+    let x = (screen.0 / scale - w) / 2.0;
+    let y = [12.0, screen.1 / scale - h - 12.0].into_iter().find(|y| {
+        let a = Area::new(x * scale, y * scale, w * scale, h * scale).grown(4.0 * scale);
+        !in_use.iter().any(|u| u.overlaps(&a))
+    })?;
+    let place = |mut a: Area| {
+        if rtl {
+            mirror(&mut a, w);
+        }
+        Area::new((x + a.x) * scale, (y + a.y) * scale, a.w * scale, a.h * scale)
+    };
+    let after = 12.0 + shown as f64 * shot;
+    Some(Strip {
+        area: place(Area::new(0.0, 0.0, w, h)),
+        shots: (0..shown).map(|i| place(Area::new(12.0 + i as f64 * shot, 10.0, 72.0, 44.0))).collect(),
+        text: place(Area::new(after + 4.0, 10.0, 142.0, 44.0)),
+        button: place(Area::new(after + 150.0, 13.0, 126.0, 38.0)),
+    })
+}
+
 /// The magnifier: beside the pointer, on the side with room.
 pub fn place_lens(p: crate::Point, size: (f64, f64), screen: (f64, f64), scale: f64) -> Area {
     let away = 22.0 * scale;
@@ -170,6 +223,8 @@ pub enum Part {
     Theme(Theme),
     AutostartLabel,
     Autostart,
+    ConfirmLabel,
+    Confirm,
     FolderLabel,
     Folder,
     FolderButton,
@@ -185,7 +240,7 @@ pub enum Part {
 impl Part {
     pub fn is_control(self) -> bool {
         use Part::*;
-        matches!(self, HotkeyButton | Lang(_) | Theme(_) | Autostart | FolderButton | UpdateButton | AutoUpdate)
+        matches!(self, HotkeyButton | Lang(_) | Theme(_) | Autostart | Confirm | FolderButton | UpdateButton | AutoUpdate)
     }
 }
 
@@ -210,7 +265,7 @@ pub fn settings(scale: f64, rtl: bool, message: bool) -> (Vec<(Part, Area)>, f64
     }
     top += height + 14.0;
 
-    add(Card, 20.0, top, 520.0, 230.0);
+    add(Card, 20.0, top, 520.0, 274.0);
     add(GeneralTitle, 40.0, top + 14.0, 480.0, 24.0);
     let mut y = top + 48.0;
     add(LangLabel, 40.0, y, 170.0, 36.0);
@@ -225,10 +280,13 @@ pub fn settings(scale: f64, rtl: bool, message: bool) -> (Vec<(Part, Area)>, f64
     add(AutostartLabel, 40.0, y, 420.0, 36.0);
     add(Autostart, 484.0, y + 8.0, 36.0, 20.0);
     y += 44.0;
+    add(ConfirmLabel, 40.0, y, 420.0, 36.0);
+    add(Confirm, 484.0, y + 8.0, 36.0, 20.0);
+    y += 44.0;
     add(FolderLabel, 40.0, y, 130.0, 36.0);
     add(Folder, 175.0, y, 225.0, 36.0);
     add(FolderButton, 410.0, y, 110.0, 36.0);
-    top += 230.0 + 14.0;
+    top += 274.0 + 14.0;
 
     add(Card, 20.0, top, 520.0, 142.0);
     add(UpdatesTitle, 40.0, top + 14.0, 280.0, 24.0);
@@ -261,7 +319,11 @@ pub enum GuidePart {
     Down,
     Edit,
     Delete,
+    /// Automatic numbers, or the user's own.
+    Auto,
     Preview,
+    NumberLabel,
+    Number,
     TitleLabel,
     Title,
     NoteLabel,
@@ -277,12 +339,12 @@ pub enum GuidePart {
 impl GuidePart {
     pub fn is_button(self) -> bool {
         use GuidePart::*;
-        matches!(self, Up | Down | Edit | Delete | Clear | Pdf | Html | Png)
+        matches!(self, Up | Down | Edit | Delete | Auto | Clear | Pdf | Html | Png)
     }
 }
 
 pub const GUIDE_SIZE: (f64, f64) = (1000.0, 720.0);
-pub const GUIDE_LEAST: (f64, f64) = (820.0, 600.0);
+pub const GUIDE_LEAST: (f64, f64) = (940.0, 600.0);
 pub const SHOT_STEP: f64 = 168.0;
 
 /// How far the list can scroll, in pixels.
@@ -304,12 +366,15 @@ pub fn guide(size: (f64, f64), scale: f64, rtl: bool, count: usize, scroll: f64)
     }
     let (x, right) = (270.0, w - 20.0);
     for (i, p) in [Up, Down, Edit, Delete].into_iter().enumerate() {
-        add(p, x + 124.0 * i as f64, 72.0, 116.0, 34.0);
+        add(p, x + 112.0 * i as f64, 72.0, 104.0, 34.0);
     }
+    add(Auto, right - 190.0, 72.0, 190.0, 34.0);
     let fields = foot - 16.0 - 220.0;
     add(Preview, x, 118.0, right - x, fields - 130.0);
-    add(TitleLabel, x, fields, right - x, 20.0);
-    add(Title, x, fields + 20.0, right - x, 36.0);
+    add(NumberLabel, x, fields, 90.0, 20.0);
+    add(Number, x, fields + 20.0, 90.0, 36.0);
+    add(TitleLabel, x + 102.0, fields, right - x - 102.0, 20.0);
+    add(Title, x + 102.0, fields + 20.0, right - x - 102.0, 36.0);
     add(NoteLabel, x, fields + 62.0, right - x, 20.0);
     add(Note, x, fields + 82.0, right - x, 74.0);
     add(UrlLabel, x, fields + 162.0, right - x, 20.0);
@@ -392,8 +457,32 @@ mod tests {
     }
 
     #[test]
+    fn a_question_lies_inside_the_screen_with_its_parts_apart() {
+        for rtl in [false, true] {
+            let [panel, text, yes, no] = question((1280.0, 800.0), 2.0, rtl);
+            assert!(panel.x > 0.0 && panel.right() < 1280.0 && panel.y > 0.0 && panel.bottom() < 800.0);
+            assert!(!text.overlaps(&yes) && !text.overlaps(&no) && !yes.overlaps(&no));
+            assert_eq!(yes.x < no.x, !rtl);
+        }
+    }
+
+    #[test]
+    fn the_strip_makes_way() {
+        let screen = (1920.0, 1080.0);
+        let s = strip(screen, 1.5, true, 9, &[]).unwrap();
+        assert_eq!(s.shots.len(), 5);
+        assert!(s.area.x >= 0.0 && s.area.right() <= 1920.0 && s.area.y < 100.0);
+        for a in s.shots.iter().chain([&s.text, &s.button]) {
+            assert!(a.x >= s.area.x && a.right() <= s.area.right() && a.bottom() <= s.area.bottom());
+        }
+        let top = Area::new(0.0, 0.0, 1920.0, 300.0);
+        assert!(strip(screen, 1.5, true, 2, &[top]).unwrap().area.y > 900.0);
+        assert!(strip(screen, 1.5, true, 2, &[Area::new(0.0, 0.0, 1920.0, 1080.0)]).is_none());
+    }
+
+    #[test]
     fn guide_parts_never_overlap() {
-        for (size, scale, rtl) in [(GUIDE_SIZE, 1.0, false), (GUIDE_LEAST, 1.0, true), ((1640.0, 1200.0), 2.0, true)] {
+        for (size, scale, rtl) in [(GUIDE_SIZE, 1.0, false), (GUIDE_LEAST, 1.0, true), ((1880.0, 1200.0), 2.0, true)] {
             let parts = guide(size, scale, rtl, 2, 0.0);
             let real: Vec<_> = parts.iter().filter(|(p, _)| *p != GuidePart::List).collect();
             for (i, (p, a)) in real.iter().enumerate() {
