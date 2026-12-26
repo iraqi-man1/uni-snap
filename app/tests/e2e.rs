@@ -597,10 +597,26 @@ mod run {
         assert!((r.left - area.x - 60).abs() <= 6 && (r.top - area.y - 40).abs() <= 6, "the pinned image moves with the mouse: {r:?}");
         out.shot(&format!("pin-{percent}"));
         press(&[VK_ESCAPE]);
+        agree(app, 2, out);
         app.clean(out);
 
+        // Without an area there is nothing to lose. With one, closing asks, and Esc means no.
         app.capture(out);
         press(&[VK_ESCAPE]);
+        app.clean(out);
+        app.capture(out);
+        drag(a, b);
+        press(&[VK_ESCAPE]);
+        ms(200);
+        out.shot(&format!("ask-{percent}"));
+        press(&[VK_ESCAPE]);
+        ms(200);
+        assert!(app.overlay(), "Esc twice must not lose the capture");
+        press(&[VK_CONTROL, VK_MENU, VK_S]); // the hotkey asks as well
+        ms(200);
+        assert!(app.overlay(), "the hotkey must not lose the capture");
+        press(&[VK_TAB]);
+        press(&[VK_RETURN]);
         app.clean(out);
         println!("ok  {w}x{h} at {percent}%: copy and save are exact, every tool is in place; opened in {opened} ms");
     }
@@ -608,6 +624,15 @@ mod run {
     /// Where the test lets the quick save put its files.
     fn quick() -> PathBuf {
         std::env::temp_dir().join("uni-snap-e2e")
+    }
+
+    /// Says yes in a message box of the app: the button for no has the keyboard at first.
+    fn agree(app: &App, windows: usize, out: &Out) {
+        wait("the question", out, || (app.windows().len() == windows).then_some(()));
+        ms(300);
+        press(&[VK_TAB]);
+        press(&[VK_RETURN]);
+        wait("the answer", out, || (app.windows().len() < windows).then_some(()));
     }
 
     fn helper(args: &[&str]) -> App {
@@ -668,6 +693,8 @@ mod run {
         ms(300);
         for (a, b) in [((100, 100), (899, 599)), ((200, 200), (799, 499))] {
             app.capture(out);
+            ms(200);
+            out.shot(&format!("guide-row-{}", a.0));
             drag(a, b);
             press(&[VK_N]);
             click((a.0 + 100, a.1 + 100));
@@ -695,6 +722,9 @@ mod run {
         press_part(GuidePart::GuideTitle);
         type_text("شرح البرنامج");
         press_part(GuidePart::Shot(0));
+        press_part(GuidePart::Number);
+        press(&[VK_CONTROL, VK_A]);
+        type_text("7");
         press_part(GuidePart::Title);
         type_text("First <step>");
         press(&[VK_TAB]);
@@ -721,7 +751,7 @@ mod run {
         let count = |data: &[u8], what: &str| data.windows(what.len()).filter(|w| *w == what.as_bytes()).count();
         let page = export(GuidePart::Html, "guide.html");
         assert_eq!((count(&page, "data:image/png;base64,"), count(&page, "<a href=\"https://example.com/a?b=1\"")), (2, 1));
-        assert_eq!((count(&page, "First &lt;step&gt;</h2>"), count(&page, "اضغط هنا\nثم هنا"), count(&page, "<h1 dir=\"auto\">شرح البرنامج")), (1, 1, 1));
+        assert_eq!((count(&page, "<b>7</b>First &lt;step&gt;</h2>"), count(&page, "اضغط هنا\nثم هنا"), count(&page, "<h1 dir=\"auto\">شرح البرنامج")), (1, 1, 1));
         let doc = export(GuidePart::Pdf, "guide.pdf");
         assert_eq!((count(&doc, "/URI(https://example.com/a?b=1)"), count(&doc, "/Type/Page/")), (1, 1));
         export(GuidePart::Png, "guide.png");
@@ -752,6 +782,7 @@ mod run {
         ms(500);
         out.shot("guide-edited");
         press_part(GuidePart::Delete);
+        agree(app, 2, out);
         ms(300);
         let page = export(GuidePart::Html, "after.html");
         assert_eq!((count(&page, "data:image/png;base64,"), count(&page, "<a ")), (1, 0), "one capture is left");

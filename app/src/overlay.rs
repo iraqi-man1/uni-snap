@@ -7,7 +7,7 @@ use crate::{capture, win};
 use snap_core::config::LastArea;
 use snap_core::editor::{Cursor, Down, Editor, Style, Styles, Tool, COLORS};
 use snap_core::guide::Source;
-use snap_core::layout::{self, Item, Toolbar};
+use snap_core::layout::{self, Item, Strip, Toolbar};
 use snap_core::objects::{Area, Grip, List, Shape};
 use snap_core::selection::{Handle, HANDLES};
 use snap_core::strings::Strings;
@@ -43,6 +43,30 @@ pub enum Action {
     Guide,
     Read,
     Long,
+    OpenGuide,
+}
+
+/// What waits for the user's yes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pending {
+    Close,
+    Delete,
+    /// Closes the capture and shows the guide.
+    OpenGuide,
+}
+
+/// The captures of the guide so far, for the row on screen.
+#[derive(Clone, Default)]
+pub struct Saved {
+    pub count: usize,
+    pub thumbs: Vec<Rc<Frame>>,
+}
+
+/// A question on screen. The safe answer, going back, has the keyboard at first.
+struct Question {
+    about: Pending,
+    yes: bool,
+    hover: Option<bool>,
 }
 
 /// Everything about the look that is the same on all monitors.
@@ -75,6 +99,9 @@ pub struct Overlay {
     half: Option<u16>,
     last_frame: Instant,
     pub error: Option<&'static str>,
+    question: Option<Question>,
+    saved: Saved,
+    strip: Option<Strip>,
 }
 
 pub struct Session {
@@ -86,6 +113,8 @@ pub struct Session {
     last: Option<LastArea>,
     /// The capture of the guide that is open for editing.
     pub editing: Option<u32>,
+    /// Ask before closing or deleting.
+    pub confirm: bool,
 }
 
 impl Session {
@@ -96,7 +125,7 @@ impl Session {
         let windows = capture::windows();
         let frames = screens.monitors.iter().map(|m| capture::grab(*m)).collect::<std::result::Result<Vec<_>, _>>()?;
         let before = unsafe { GetForegroundWindow() };
-        let mut session = Self { overlays: vec![], look, busy: false, before, last, editing: None };
+        let mut session = Self { overlays: vec![], look, busy: false, before, last, editing: None, confirm: true };
         for (m, frame) in screens.monitors.iter().zip(frames) {
             session.overlays.push(Overlay::open(g, *m, frame, styles).map_err(|e| e.to_string())?);
         }
@@ -121,7 +150,7 @@ impl Session {
         o.editor.restore(source.area, source.objects.clone());
         let before = unsafe { GetForegroundWindow() };
         o.show(&look, true).map_err(|e| e.to_string())?;
-        Ok(Some(Self { overlays: vec![o], look, busy: false, before, last: None, editing: Some(id) }))
+        Ok(Some(Self { overlays: vec![o], look, busy: false, before, last: None, editing: Some(id), confirm: true }))
     }
 
     /// The scale of the monitor with the area.
@@ -141,6 +170,87 @@ impl Session {
 
     pub fn selected(&self) -> Option<LastArea> {
         self.overlays.iter().find_map(|o| Some(LastArea { monitor: o.monitor, area: o.editor.area()? }))
+    }
+
+    /// Shows what the guide holds so far. Call right after the start.
+    pub fn show_saved(&mut self, saved: Saved) {
+        let front = unsafe { GetForegroundWindow() };
+        let i = self.index(front).unwrap_or(0);
+        self.overlays[i].saved = saved;
+        win::redraw(self.overlays[i].hwnd);
+    }
+
+    /// Does something that loses work, or asks first.
+    pub fn request(&mut self, i: usize, about: Pending) -> Option<Action> {
+        let needed = match about {
+            Pending::Delete => self.overlays[i].editor.has_selected(),
+            _ => self.overlays.iter().any(|o| o.editor.area().is_some()),
+        };
+        if !needed || !self.confirm {
+            return self.perform(i, about);
+        }
+        // Where the work is, so the question is seen.
+        let i = if about == Pending::Delete { i } else { self.overlays.iter().position(|o| o.editor.area().is_some()).unwrap_or(i) };
+        let o = &mut self.overlays[i];
+        o.question = Some(Question { about, yes: false, hover: None });
+        o.tip = None;
+        unsafe {
+            let _ = SetForegroundWindow(o.hwnd);
+            let _ = SetFocus(Some(o.hwnd));
+        }
+        o.refresh();
+        None
+    }
+
+    fn perform(&mut self, i: usize, about: Pending) -> Option<Action> {
+        match about {
+            Pending::Close => Some(Action::Cancel),
+            Pending::OpenGuide => Some(Action::OpenGuide),
+            Pending::Delete => {
+                self.overlays[i].editor.delete();
+                self.overlays[i].refresh();
+                None
+            }
+        }
+    }
+
+    /// While a question is on screen it takes all input. None: the message is not for it.
+    fn answer(&mut self, i: usize, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<Option<Action>> {
+        let asked = self.overlays.iter().position(|o| o.question.is_some())?;
+        let input = (WM_KEYFIRST..=WM_KEYLAST).contains(&msg) || (WM_MOUSEFIRST..=WM_MOUSELAST).contains(&msg);
+        if !input {
+            return None;
+        }
+        let o = &mut self.overlays[asked];
+        let (screen, rtl) = (o.screen(), self.look.rtl);
+        let [_, _, yes, no] = layout::question(screen, o.scale, rtl);
+        let q = o.question.as_mut()?;
+        let p = win::point(lp);
+        let under = if i != asked { None } else if yes.contains(p) { Some(true) } else if no.contains(p) { Some(false) } else { None };
+        let mut answer = None;
+        match msg {
+            WM_MOUSEMOVE if q.hover != under => {
+                q.hover = under;
+                win::redraw(o.hwnd);
+            }
+            WM_LBUTTONUP => answer = under,
+            // A key that is held down, or the second press of a hasty double Esc, never says yes.
+            WM_KEYDOWN if lp.0 >> 30 & 1 == 0 => match VIRTUAL_KEY(wp.0 as u16) {
+                VK_ESCAPE => answer = Some(false),
+                VK_RETURN | VK_SPACE => answer = Some(q.yes),
+                VK_TAB | VK_LEFT | VK_RIGHT => {
+                    q.yes = !q.yes;
+                    win::redraw(o.hwnd);
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+        let Some(yes) = answer else { return Some(None) };
+        let about = q.about;
+        o.question = None;
+        o.refresh();
+        Some(if yes { self.perform(asked, about) } else { None })
     }
 
     pub fn index(&self, hwnd: HWND) -> Option<usize> {
@@ -164,6 +274,9 @@ impl Session {
         if self.busy && (WM_KEYFIRST..=WM_KEYLAST).contains(&msg) {
             return done;
         }
+        if let Some(action) = self.answer(i, msg, wp, lp) {
+            return (Some(LRESULT(0)), action);
+        }
         let shift = win::pressed(VK_SHIFT);
         let ctrl = win::pressed(VK_CONTROL) && !win::pressed(VK_MENU);
         let p = win::point(lp);
@@ -183,6 +296,10 @@ impl Session {
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
                 let blocked = self.overlays.iter().enumerate().any(|(j, o)| j != i && o.editor.has_work());
                 let o = &mut self.overlays[i];
+                if o.strip.as_ref().is_some_and(|s| s.area.contains(p)) {
+                    let open = o.strip.as_ref().is_some_and(|s| s.button.contains(p) || s.shots.iter().any(|a| a.contains(p)));
+                    return (Some(LRESULT(0)), if open { self.request(i, Pending::OpenGuide) } else { None });
+                }
                 unsafe { SetCapture(o.hwnd) };
                 if o.press(p, shift, msg == WM_LBUTTONDBLCLK, blocked) == Down::NewArea {
                     for (j, other) in self.overlays.iter_mut().enumerate() {
@@ -204,7 +321,7 @@ impl Session {
             WM_KEYDOWN | WM_SYSKEYDOWN => {
                 let (key, held) = (VIRTUAL_KEY(wp.0 as u16), lp.0 >> 30 & 1 == 1);
                 if msg == WM_SYSKEYDOWN && key == VK_F4 {
-                    return (Some(LRESULT(0)), Some(Action::Cancel));
+                    return (Some(LRESULT(0)), self.request(i, Pending::Close));
                 }
                 if self.overlays[i].editor.typing().is_some() {
                     self.overlays[i].type_key(key, ctrl, shift);
@@ -224,7 +341,8 @@ impl Session {
                 self.overlays[i].place_ime();
                 return (None, None);
             }
-            WM_CLOSE | WM_DISPLAYCHANGE => return (Some(LRESULT(0)), Some(Action::Cancel)),
+            WM_CLOSE => return (Some(LRESULT(0)), self.request(i, Pending::Close)),
+            WM_DISPLAYCHANGE => return (Some(LRESULT(0)), Some(Action::Cancel)),
             _ => return (None, None),
         }
         done
@@ -247,7 +365,7 @@ impl Session {
             // Esc first drops a drag in progress. It ends the capture only when nothing is dragged.
             VK_ESCAPE if !held => {
                 if !o.editor.abort() {
-                    return Some(Action::Cancel);
+                    return self.request(i, Pending::Close);
                 }
                 o.refresh();
             }
@@ -267,9 +385,12 @@ impl Session {
             // Holding the key repeats these two.
             VK_Z if ctrl && free => return self.click(i, Item::Undo),
             VK_Y if ctrl && free => return self.click(i, Item::Redo),
-            VK_DELETE if free => {
-                o.editor.delete();
-                o.refresh();
+            VK_DELETE if free && !held => return self.request(i, Pending::Delete),
+            VK_ADD | VK_OEM_PLUS | VK_SUBTRACT | VK_OEM_MINUS if free => {
+                let up = key == VK_ADD || key == VK_OEM_PLUS;
+                if o.editor.change_step(if up { 1 } else { -1 }) {
+                    o.refresh();
+                }
             }
             VK_TAB if free => o.next_focus(shift),
             VK_SPACE if free && !held => {
@@ -319,7 +440,7 @@ impl Session {
             Item::Guide => Some(Action::Guide),
             Item::Read => Some(Action::Read),
             Item::Long => Some(Action::Long),
-            Item::Cancel => Some(Action::Cancel),
+            Item::Cancel => self.request(i, Pending::Close),
             _ => None,
         }
     }
@@ -390,6 +511,9 @@ impl Overlay {
             half: None,
             last_frame: Instant::now(),
             error: None,
+            question: None,
+            saved: Saved::default(),
+            strip: None,
         })
     }
 
@@ -525,6 +649,9 @@ impl Overlay {
 
     fn show_cursor(&self) {
         let p = self.pointer;
+        if self.question.is_some() || self.strip.as_ref().is_some_and(|s| s.area.contains(p)) {
+            return win::set_cursor(IDC_ARROW);
+        }
         let over_bar = !self.editor.dragging() && self.bar.as_ref().is_some_and(|b| b.area.contains(p));
         let over_text = self.editor.typing().is_some_and(|t| t.area(&*self.g).grown(6.0 * self.scale).contains(p));
         win::set_cursor(if over_bar {
@@ -715,7 +842,8 @@ impl Overlay {
                 }
                 None => c.fill(Area::new(0.0, 0.0, w, h), 0, 0.45)?,
             }
-            return self.lens(c, image, look);
+            self.saved_row(c, look, &[])?;
+            return if self.strip.as_ref().is_some_and(|s| s.area.contains(self.pointer)) { Ok(()) } else { self.lens(c, image, look) };
         };
         let area = Area::from(rect);
         self.dim_around(c, area)?;
@@ -756,7 +884,59 @@ impl Overlay {
             let at = Area::new((w - width) / 2.0, 24.0 * s, width, 40.0 * s);
             self.chip(c, at, e, colors.danger_soft, colors.danger, colors.danger, look.rtl)?;
         }
+        if self.editor.dragging_area() {
+            self.strip = None;
+        } else {
+            let in_use: Vec<Area> = [Some(area), self.bar.as_ref().map(|b| b.area)].into_iter().flatten().collect();
+            self.saved_row(c, look, &in_use)?;
+        }
+        self.ask(c, look)
+    }
+
+    fn button(&self, c: &Canvas, a: Area, text: &str, look: &Look, back: u32, fore: u32) -> Result<()> {
+        c.round(a, 6.0 * self.scale, back, 1.0)?;
+        c.text(text, a, Face { size: 13.5 * self.scale, bold: true, align: Align::Center, rtl: look.rtl, wrap: false }, fore)
+    }
+
+    /// The captures saved so far. Nothing without a guide.
+    fn saved_row(&mut self, c: &Canvas, look: &Look, in_use: &[Area]) -> Result<()> {
+        self.strip = None;
+        if self.saved.count == 0 {
+            return Ok(());
+        }
+        let Some(strip) = layout::strip(self.screen(), self.scale, look.rtl, self.saved.count, in_use) else { return Ok(()) };
+        let (s, colors) = (self.scale, &look.colors);
+        c.shadow(strip.area, 10.0 * s, s)?;
+        c.round(strip.area, 10.0 * s, colors.surface, 1.0)?;
+        c.round_border(strip.area, 10.0 * s, colors.border, s)?;
+        for (thumb, a) in self.saved.thumbs.iter().rev().take(strip.shots.len()).rev().zip(&strip.shots) {
+            let k = (a.w / thumb.width as f64).min(a.h / thumb.height as f64);
+            let (w, h) = (thumb.width as f64 * k, thumb.height as f64 * k);
+            let to = Area::new(a.x + (a.w - w) / 2.0, a.y + (a.h - h) / 2.0, w, h);
+            c.draw_picture(&c.image(thumb.width, thumb.height, &thumb.rgba)?, to);
+            c.border(to.grown(s), colors.border_strong, 1.0, s)?;
+        }
+        let text = look.strings.strip_count.replace("{v}", &self.saved.count.to_string());
+        c.text(&text, strip.text, Face { size: 13.0 * s, bold: true, align: Align::Center, rtl: look.rtl, wrap: false }, colors.fg)?;
+        self.button(c, strip.button, look.strings.strip_open, look, colors.accent, colors.accent_fg)?;
+        self.strip = Some(strip);
         Ok(())
+    }
+
+    fn ask(&self, c: &Canvas, look: &Look) -> Result<()> {
+        let Some(q) = &self.question else { return Ok(()) };
+        let (s, colors, t) = (self.scale, &look.colors, look.strings);
+        let (w, h) = self.screen();
+        c.fill(Area::new(0.0, 0.0, w, h), 0, 0.35)?;
+        let [panel, text, yes, no] = layout::question((w, h), s, look.rtl);
+        c.shadow(panel, 12.0 * s, s)?;
+        c.round(panel, 12.0 * s, colors.surface, 1.0)?;
+        let (question, agree) = if q.about == Pending::Delete { (t.ask_delete, t.yes_delete) } else { (t.ask_close, t.yes_close) };
+        c.text(question, text, Face { size: 15.0 * s, bold: true, align: Align::Center, rtl: look.rtl, wrap: true }, colors.fg)?;
+        let hot = |yes| q.hover == Some(yes);
+        self.button(c, yes, agree, look, if hot(true) { colors.danger } else { colors.danger_soft }, if hot(true) { colors.surface } else { colors.danger })?;
+        self.button(c, no, t.no_back, look, if hot(false) { colors.accent_hover } else { colors.accent }, colors.accent_fg)?;
+        c.round_border((if q.yes { yes } else { no }).grown(3.0 * s), 9.0 * s, if q.yes { colors.danger } else { colors.accent }, 2.0 * s)
     }
 
     fn dim_around(&self, c: &Canvas, a: Area) -> Result<()> {
@@ -893,6 +1073,7 @@ impl Overlay {
                 let (back, fore) = match (main, on, hot) {
                     (true, _, false) => (Some(colors.accent), colors.accent_fg),
                     (true, _, true) => (Some(colors.accent_hover), colors.accent_fg),
+                    (_, _, false) if item == Item::Guide => (Some(colors.accent_soft), colors.accent_strong),
                     (_, true, _) => (Some(colors.accent_soft), colors.accent_strong),
                     (_, _, true) => (Some(colors.surface_2), colors.fg),
                     _ => (None, colors.fg),
@@ -900,7 +1081,16 @@ impl Overlay {
                 if let Some(back) = back {
                     c.round(*a, 6.0 * s, back, 1.0)?;
                 }
+                if item == Item::Guide {
+                    // The one button with words: it is how several captures are made in a row.
+                    let side = 30.0 * s;
+                    let (icon, text) = if look.rtl { (a.right() - side / 2.0 - 2.0 * s, a.x) } else { (a.x + side / 2.0 + 2.0 * s, a.x + side) };
+                    c.icon(Icon::of(item).unwrap_or(Icon::General), pt(icon, a.center().y), 18.0 * s, fore, 1.0)?;
+                    let face = Face { size: 12.5 * s, bold: true, align: Align::Center, rtl: look.rtl, wrap: false };
+                    c.text(look.strings.next, Area::new(text, a.y, a.w - side, a.h), face, fore)?;
+                }
                 match (item, Icon::of(item)) {
+                    (Item::Guide, _) => {}
                     (Item::Size(z), _) => c.dot(a.center(), [2.5, 4.5, 7.0][z as usize] * s, fore)?,
                     (_, Some(icon)) => c.icon(icon, a.center(), 18.0 * s, fore, faint)?,
                     _ => {}

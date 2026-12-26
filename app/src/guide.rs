@@ -25,9 +25,9 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 pub const CLASS: PCWSTR = w!("UniSnapGuide");
 const STYLE: WINDOW_STYLE = WINDOW_STYLE(WS_OVERLAPPEDWINDOW.0 | WS_CLIPCHILDREN.0);
 /// The text fields in Tab order. Their position is their control number, counted from 1.
-const FIELDS: [GuidePart; 4] = [GuidePart::GuideTitle, GuidePart::Title, GuidePart::Note, GuidePart::Url];
-const BUTTONS: [GuidePart; 8] =
-    [GuidePart::Up, GuidePart::Down, GuidePart::Edit, GuidePart::Delete, GuidePart::Clear, GuidePart::Pdf, GuidePart::Html, GuidePart::Png];
+const FIELDS: [GuidePart; 5] = [GuidePart::GuideTitle, GuidePart::Number, GuidePart::Title, GuidePart::Note, GuidePart::Url];
+const BUTTONS: [GuidePart; 9] =
+    [GuidePart::Up, GuidePart::Down, GuidePart::Edit, GuidePart::Delete, GuidePart::Auto, GuidePart::Clear, GuidePart::Pdf, GuidePart::Html, GuidePart::Png];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Export {
@@ -39,6 +39,9 @@ pub enum Export {
 pub enum Ask {
     Close,
     Edit(u32),
+    Delete(u32),
+    /// Automatic numbers were turned on or off.
+    Auto,
     Export(Export),
     Clear,
     /// The order changed: step numbers have to be counted again.
@@ -49,7 +52,7 @@ pub struct GuideWindow {
     pub hwnd: HWND,
     g: Rc<Gfx>,
     target: Option<ID2D1HwndRenderTarget>,
-    fields: [HWND; 4],
+    fields: [HWND; 5],
     font: HFONT,
     brush: HBRUSH,
     look: Look,
@@ -85,7 +88,7 @@ impl GuideWindow {
             hwnd,
             g: g.clone(),
             target: None,
-            fields: [HWND::default(); 4],
+            fields: [HWND::default(); 5],
             font: HFONT::default(),
             brush: HBRUSH::default(),
             look,
@@ -98,7 +101,7 @@ impl GuideWindow {
             pictures: HashMap::new(),
             message: None,
         };
-        for i in 0..4 {
+        for i in 0..5 {
             s.fields[i] = s.field(i)?;
         }
         s.dress();
@@ -138,7 +141,7 @@ impl GuideWindow {
                 SendMessageW(f, WM_SETFONT, Some(WPARAM(self.font.0 as usize)), Some(LPARAM(1)));
             }
             // Shown in grey while the field is empty.
-            for (i, text) in [(0, self.look.strings.guide_title), (3, "https://")] {
+            for (i, text) in [(0, self.look.strings.guide_title), (4, "https://")] {
                 let text = HSTRING::from(text);
                 SendMessageW(self.fields[i], EM_SETCUEBANNER, Some(WPARAM(1)), Some(LPARAM(text.as_ptr() as isize)));
             }
@@ -155,7 +158,7 @@ impl GuideWindow {
         self.look = look;
         let _ = unsafe { SetWindowTextW(self.hwnd, &HSTRING::from(look.strings.guide_window)) };
         if turned {
-            for i in 0..4 {
+            for i in 0..5 {
                 let old = self.fields[i];
                 if let Ok(f) = self.field(i) {
                     self.fields[i] = f;
@@ -204,7 +207,7 @@ impl GuideWindow {
     pub fn fill(&mut self, guide: &Guide) {
         let shot = guide.shots.get(self.selected);
         let of = |f: fn(&snap_core::guide::Shot) -> &String| shot.map(f).cloned().unwrap_or_default();
-        for (f, text) in self.fields.iter().zip([guide.title.clone(), of(|s| &s.title), of(|s| &s.note), of(|s| &s.url)]) {
+        for (f, text) in self.fields.iter().zip([guide.title.clone(), if shot.is_some() { guide.number(self.selected) } else { String::new() }, of(|s| &s.title), of(|s| &s.note), of(|s| &s.url)]) {
             let _ = unsafe { SetWindowTextW(*f, &HSTRING::from(text.replace('\n', "\r\n"))) };
         }
     }
@@ -299,7 +302,11 @@ impl GuideWindow {
                 SetBkColor(dc, color(self.look.colors.surface));
                 return (Some(LRESULT(self.brush.0 as isize)), None);
             },
-            WM_COMMAND if (wp.0 >> 16) as u32 == EN_CHANGE => self.typed(guide, wp.0 & 0xffff),
+            WM_COMMAND if (wp.0 >> 16) as u32 == EN_CHANGE => {
+                if self.typed(guide, wp.0 & 0xffff) {
+                    return (Some(LRESULT(0)), Some(Ask::Auto));
+                }
+            }
             WM_COMMAND if (wp.0 >> 16) as u32 == EN_SETFOCUS => {
                 self.focus = None;
                 win::redraw(self.hwnd);
@@ -346,8 +353,9 @@ impl GuideWindow {
         done
     }
 
-    fn typed(&mut self, guide: &mut Guide, control: usize) {
-        let Some(field) = control.checked_sub(1).and_then(|i| self.fields.get(i)) else { return };
+    /// Returns true when this turned the automatic numbers off.
+    fn typed(&mut self, guide: &mut Guide, control: usize) -> bool {
+        let Some(field) = control.checked_sub(1).and_then(|i| self.fields.get(i)) else { return false };
         let mut text = vec![0u16; unsafe { GetWindowTextLengthW(*field) } as usize + 1];
         let n = unsafe { GetWindowTextW(*field, &mut text) } as usize;
         let text = String::from_utf16_lossy(&text[..n]).replace("\r\n", "\n");
@@ -355,13 +363,25 @@ impl GuideWindow {
             guide.title = text;
         } else if let Some(s) = guide.shots.get_mut(self.selected) {
             match control {
-                2 => s.title = text,
-                3 => s.note = text,
-                _ => s.url = text,
+                3 => s.title = text.clone(),
+                4 => s.note = text.clone(),
+                5 => s.url = text.clone(),
+                _ => {}
+            }
+            if control == 2 {
+                // Writing a number is how the user takes over the numbering.
+                let old = guide.number(self.selected);
+                if text != old {
+                    guide.set_auto(false);
+                    guide.shots[self.selected].number = text;
+                    win::redraw(self.hwnd);
+                    return true;
+                }
             }
         }
         guide.unsaved = !guide.shots.is_empty();
         win::redraw(self.hwnd);
+        false
     }
 
     fn activate(&mut self, p: GuidePart, guide: &mut Guide) -> Option<Ask> {
@@ -376,13 +396,11 @@ impl GuideWindow {
                 self.select(to, guide);
                 return Some(Ask::Reordered);
             }
-            GuidePart::Delete => {
-                guide.shots.remove(self.selected);
-                guide.unsaved = !guide.shots.is_empty();
-                self.selected = self.selected.min(guide.shots.len().saturating_sub(1));
+            GuidePart::Delete => return Some(Ask::Delete(guide.shots[self.selected].id)),
+            GuidePart::Auto => {
+                guide.set_auto(!guide.auto);
                 self.fill(guide);
-                self.arrange(guide);
-                return Some(Ask::Reordered);
+                return Some(Ask::Auto);
             }
             GuidePart::Edit => return Some(Ask::Edit(guide.shots[self.selected].id)),
             GuidePart::Clear => return Some(Ask::Clear),
@@ -457,7 +475,7 @@ impl GuideWindow {
                         let inner = Area::new(a.x + 8.0 * s, a.y + 8.0 * s, a.w - 16.0 * s, a.h - 42.0 * s);
                         c.draw_picture(&picture, fit(shot.width as f64, shot.height as f64, inner));
                         // Read in the title's own direction, but kept on the side where lists start.
-                        let name = format!("{}. {}", i + 1, shot.title.trim());
+                        let name = [guide.number(i), shot.title.trim().to_string()].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(". ");
                         let own = direction_of(&shot.title, if rtl { Dir::Rtl } else { Dir::Ltr }) == Dir::Rtl;
                         let side = if own == rtl { Align::Start } else { Align::End };
                         let line = Area::new(a.x + 10.0 * s, a.bottom() - 30.0 * s, a.w - 20.0 * s, 24.0 * s);
@@ -471,16 +489,17 @@ impl GuideWindow {
                     c.draw_picture(&picture, to);
                     c.border(to.grown(s), colors.border_strong, 1.0, s)?;
                 }
-                GuidePart::GuideTitle | GuidePart::Title | GuidePart::Note | GuidePart::Url if part == GuidePart::GuideTitle || !empty => {
+                GuidePart::GuideTitle | GuidePart::Number | GuidePart::Title | GuidePart::Note | GuidePart::Url if part == GuidePart::GuideTitle || !empty => {
                     c.round(a, 6.0 * s, colors.surface, 1.0)?;
                     c.round_border(a, 6.0 * s, colors.border_strong, s)?;
                 }
-                GuidePart::TitleLabel | GuidePart::NoteLabel | GuidePart::UrlLabel if !empty => {
+                GuidePart::NumberLabel | GuidePart::TitleLabel | GuidePart::NoteLabel | GuidePart::UrlLabel if !empty => {
                     let bad = part == GuidePart::UrlLabel && {
                         let url = &guide.shots[self.selected].url;
                         !url.trim().is_empty() && web_address(url).is_none()
                     };
                     let text = match part {
+                        GuidePart::NumberLabel => t.guide_number,
                         GuidePart::TitleLabel => t.guide_step,
                         GuidePart::NoteLabel => t.guide_note,
                         _ if bad => t.guide_bad_url,
@@ -496,6 +515,8 @@ impl GuideWindow {
                         GuidePart::Down => t.guide_down,
                         GuidePart::Edit => t.guide_edit,
                         GuidePart::Delete => t.guide_delete,
+                        GuidePart::Auto if guide.auto => t.guide_auto_on,
+                        GuidePart::Auto => t.guide_auto_off,
                         GuidePart::Clear => t.guide_clear,
                         GuidePart::Pdf => t.guide_pdf,
                         GuidePart::Html => t.guide_html,
@@ -567,7 +588,10 @@ pub fn export(g: &Gfx, guide: &Guide, kind: Export, lang: Lang, t: &'static Stri
                 groups.push(vec![piece(guide.title.trim(), 22.0, true, INK, None)?, Piece::Gap(14.0)]);
             }
             for (i, s) in guide.shots.iter().enumerate() {
-                let mut group = vec![piece(&heading(i, &s.title, lang), 14.0, true, INK, None)?, Piece::Gap(4.0)];
+                let mut group = Vec::new();
+                if let Some(text) = heading(guide, i, lang) {
+                    group = vec![piece(&text, 14.0, true, INK, None)?, Piece::Gap(4.0)];
+                }
                 group.push(Piece::Shot(pdf::Image::from_png(&s.image).ok_or(t.save_failed)?));
                 if !s.note.trim().is_empty() {
                     group.push(Piece::Gap(6.0));
@@ -595,7 +619,9 @@ pub fn export(g: &Gfx, guide: &Guide, kind: Export, lang: Lang, t: &'static Stri
                 parts.push(text(guide.title.trim(), 30.0, true, INK)?);
             }
             for (i, s) in guide.shots.iter().enumerate() {
-                parts.push(text(&heading(i, &s.title, lang), 20.0, true, INK)?);
+                if let Some(head) = heading(guide, i, lang) {
+                    parts.push(text(&head, 20.0, true, INK)?);
+                }
                 parts.push(Frame::from_png(&s.image).map_err(failed)?);
                 if !s.note.trim().is_empty() {
                     parts.push(text(s.note.trim(), 17.0, false, INK)?);
@@ -609,12 +635,14 @@ pub fn export(g: &Gfx, guide: &Guide, kind: Export, lang: Lang, t: &'static Stri
     }
 }
 
-/// "3. Title". A step without a title gets its number on the side where the language starts.
-fn heading(i: usize, title: &str, lang: Lang) -> String {
-    let title = title.trim();
-    match (title.is_empty(), lang) {
-        (true, Lang::Ar) => format!("الخطوة {}", i + 1),
-        (true, Lang::En) => format!("Step {}", i + 1),
-        _ => format!("{}. {title}", i + 1),
+/// "3. Title", or what there is of it. None for a step with neither number nor title.
+fn heading(guide: &Guide, i: usize, lang: Lang) -> Option<String> {
+    let (number, title) = (guide.number(i), guide.shots[i].title.trim());
+    match (number.is_empty(), title.is_empty(), lang) {
+        (true, true, _) => None,
+        (true, false, _) => Some(title.into()),
+        (false, true, Lang::Ar) => Some(format!("الخطوة {number}")),
+        (false, true, Lang::En) => Some(format!("Step {number}")),
+        _ => Some(format!("{number}. {title}")),
     }
 }

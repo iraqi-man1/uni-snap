@@ -49,7 +49,12 @@ pub fn guide(g: &Guide, lang: Lang) -> String {
     }
     for (i, s) in g.shots.iter().enumerate() {
         let name = escape(s.title.trim());
-        out += &format!("<section>\n<h2 dir=\"auto\"><b>{}</b>{name}</h2>\n", i + 1);
+        let number = escape(&g.number(i));
+        out += "<section>\n";
+        if !number.is_empty() || !name.is_empty() {
+            let number = if number.is_empty() { number } else { format!("<b>{number}</b>") };
+            out += &format!("<h2 dir=\"auto\">{number}{name}</h2>\n");
+        }
         out += &format!("<img width=\"{}\" height=\"{}\" alt=\"{}\" src=\"data:image/png;base64,{}\">\n", s.width, s.height, name, base64(&s.image));
         if !s.note.trim().is_empty() {
             out += &format!("<p dir=\"auto\">{}</p>\n", escape(s.note.trim()));
